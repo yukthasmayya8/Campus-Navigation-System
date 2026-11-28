@@ -49,7 +49,7 @@ export default function MapView({
   const selectRef = useRef(onSelectLocation);
   selectRef.current = onSelectLocation;
   const [ready, setReady] = useState(false);
-  const [mapType, setMapType] = useState(mapTypeProp || 'standard');
+  const [mapType, setMapType] = useState(() => (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('campus-map-type')) || mapTypeProp || 'standard');
   const fitted = useRef('');
 
   // Sync controlled prop
@@ -89,6 +89,7 @@ export default function MapView({
 
   const handleMapTypeChange = (t) => {
     setMapType(t);
+    try { sessionStorage.setItem('campus-map-type', t); } catch { /* ignore */ }
     if (onMapTypeChange) onMapTypeChange(t);
   };
 
@@ -206,16 +207,18 @@ export default function MapView({
 export function LocationPicker({ value, onChange, others = [], accuracyM = null, height = 230 }) {
   const el = useRef(null);
   const map = useRef(null);
+  const baseLayer = useRef(null);
   const marker = useRef(null);
   const accuracyCircle = useRef(null);
   const othersLayer = useRef(null);
   const [ready, setReady] = useState(false);
+  const [mapType, setMapType] = useState('satellite');
 
   useEffect(() => {
     if (!el.current) return undefined;
     const center = value ? [value.lat, value.lng] : DEFAULT_CENTER;
     const m = L.map(el.current, { zoomControl: true, attributionControl: false }).setView(center, 17);
-    L.tileLayer(TILE_URLS.standard, { maxZoom: 20 }).addTo(m);
+    baseLayer.current = L.tileLayer(TILE_URLS[mapType], { maxZoom: 20, attribution: TILE_ATTRIBUTIONS[mapType] }).addTo(m);
     othersLayer.current = L.layerGroup().addTo(m);
     map.current = m;
     setReady(true);
@@ -266,5 +269,20 @@ export function LocationPicker({ value, onChange, others = [], accuracyM = null,
     map.current.panTo(ll);
   }, [ready, value, accuracyM, onChange]);
 
-  return <div ref={el} style={{ width: '100%', height, borderRadius: 12, overflow: 'hidden' }} />;
+  useEffect(() => {
+    if (!ready || !map.current || !baseLayer.current) return;
+    map.current.removeLayer(baseLayer.current);
+    baseLayer.current = L.tileLayer(TILE_URLS[mapType], { maxZoom: 20, attribution: TILE_ATTRIBUTIONS[mapType] }).addTo(map.current);
+    baseLayer.current.bringToBack();
+  }, [mapType, ready]);
+
+  return (
+    <div style={{ position: 'relative', width: '100%', height, borderRadius: 12, overflow: 'hidden' }}>
+      <div ref={el} style={{ width: '100%', height: '100%' }} />
+      <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 500, display: 'flex', gap: 4, background: 'rgba(255,255,255,0.9)', borderRadius: 8, padding: 3, boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}>
+        <button type="button" onClick={() => setMapType('standard')} style={{ padding: '3px 8px', fontSize: 11, border: 'none', borderRadius: 6, background: mapType === 'standard' ? '#1a73e8' : 'transparent', color: mapType === 'standard' ? '#fff' : '#333', cursor: 'pointer' }}>Map</button>
+        <button type="button" onClick={() => setMapType('satellite')} style={{ padding: '3px 8px', fontSize: 11, border: 'none', borderRadius: 6, background: mapType === 'satellite' ? '#1a73e8' : 'transparent', color: mapType === 'satellite' ? '#fff' : '#333', cursor: 'pointer' }}>Satellite</button>
+      </div>
+    </div>
+  );
 }
