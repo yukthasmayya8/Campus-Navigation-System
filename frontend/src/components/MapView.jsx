@@ -11,7 +11,7 @@ export const TILE_ATTRIBUTIONS = {
   standard: '© OpenStreetMap contributors',
   satellite: 'Tiles © Esri — Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community',
 };
-export const DEFAULT_CENTER = [13.3225, 74.7843]; // SMVITM, Bantakal
+export const DEFAULT_CENTER = [13.2548, 74.7852]; // SMVITM, Bantakal
 // Approximate georeferenced bounds for the supplied campus drone image.
 export const DRONE_BOUNDS = [[13.25375, 74.78348], [13.25595, 74.78702]];
 
@@ -81,6 +81,7 @@ export default function MapView({
     if (mapType === 'drone') {
       droneOverlay.current = L.imageOverlay('/campus-drone.jpg', DRONE_BOUNDS, { opacity: 0.92, interactive: false }).addTo(map.current);
       droneOverlay.current.bringToBack();
+      try { map.current.fitBounds(DRONE_BOUNDS, { padding: [20, 20] }); } catch { /* ignore */ }
     } else {
       baseLayer.current = L.tileLayer(TILE_URLS[mapType], { maxZoom: 20, attribution: TILE_ATTRIBUTIONS[mapType] }).addTo(map.current);
       baseLayer.current.bringToBack();
