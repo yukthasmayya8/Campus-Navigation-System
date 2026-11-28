@@ -43,9 +43,10 @@ The system does not infer paths from roads or building coordinates. Approved rou
 
 | Area | Public feature | Administrative feature |
 | --- | --- | --- |
-| Building discovery | Search active campus buildings, view details, and locate the nearest building | Create, update, activate, deactivate, and upload images for buildings |
+| Building discovery | Search active campus buildings, view details, locate the nearest building, and submit missing-place suggestions | Create, update, activate, deactivate, and upload images for buildings; review and approve or reject suggestions |
 | Route planning | Compare published routes between selected buildings | Record GPS tracks, create drafts, add waypoints, and publish routes |
 | Navigation | Track the device against a selected recorded polyline, receive off-path or arrival feedback, and review confirmation-only recovery paths | Preview gaps and route metadata before publishing |
+| Map layers | Switch between the standard map, satellite imagery, and the approximate campus drone image overlay | — |
 | Accessibility | View stairs, ramp, covered-path, and waypoint information | Set and verify accessibility metadata |
 | Offline use | Search cached buildings and browse cached route alternatives | Not available for writes or administration |
 | Data governance | Read only the current active public state | Manage versions, restore snapshots, and review audit logs |
@@ -56,6 +57,7 @@ The system does not infer paths from roads or building coordinates. Approved rou
 - Interactive Leaflet campus map
 - Building search and category filtering
 - Nearest-building detection from browser GPS and route planning from a current position
+- Submit a missing-place suggestion with GPS-captured or map-adjusted coordinates for administrator review
 - Multiple published route alternatives
 - Step, ramp, covered-path, and waypoint metadata
 - Live position tracking and off-path alerts
@@ -70,9 +72,11 @@ The system does not infer paths from roads or building coordinates. Approved rou
 - Location creation, editing, activation, and deactivation
 - GPS route recording and batch point uploads
 - Route publishing and lifecycle management
+- Review, edit, approve, and reject missing-place suggestions
 - Location and route version history
 - Super Admin restoration and account management
 - Audit-log review
+- Admin-only GPS diagnostics with a copyable troubleshooting snapshot
 
 ## How features work
 
@@ -144,7 +148,7 @@ Live navigation uses `navigator.geolocation.watchPosition` with high-accuracy mo
 
 Accepted fixes are map-matched against the selected recorded polyline. The tracker considers GPS accuracy, continuity with the previous matched segment, and distance to candidate segments rather than relying only on the geometrically nearest segment. Remaining distance is calculated by adding the rest of the matched segment and the complete distance of later usable segments. Marked GPS gaps are not filled by invented straight lines; the match also exposes a coarse confidence state.
 
-The base off-path threshold is 30 metres, widened to 1.5 times reported accuracy when that is greater. Off-path detection requires three consecutive accepted fixes beyond this threshold. Arrival is checked on the final recorded segment and allows the 15-metre remaining-distance threshold to grow by up to 10 metres for GPS uncertainty; distance from the route must remain within twice the active match threshold.
+The off-path threshold is `max(30 m, accuracy × 2)`. Off-path detection requires three consecutive accepted fixes beyond this threshold. Arrival is checked on the final recorded segment with a remaining-distance allowance of `15 m + min(accuracy, 5 m)`; the fix must also remain within that same allowance of the route.
 
 The UI reports an off-path warning and may offer a different published graph path from the current GPS position to the chosen destination. The user must choose an alternative to switch; the application does not automatically change the selected route or continuously recalculate it. GPS gaps are not treated as walkable distance during live progress tracking.
 
@@ -190,6 +194,16 @@ The admin console supports:
 - Audit-log review
 
 All mutating routes require authentication and role checks. Route and location updates use optimistic version locking.
+
+### Missing-place suggestions
+
+Public users can propose a missing place by entering its name, category, and description, capturing their current GPS position, and adjusting the marker on the map if needed. The submission is stored as pending and does not appear in public search or navigation unless an administrator approves it. The form warns when a registered place is nearby; approval also checks for active locations within 15 metres and requires explicit confirmation to proceed despite a nearby match.
+
+Admins and Super Admins can review pending suggestions, edit their details or coordinates, approve them to create an active location, or reject them with optional notes. Review actions are recorded in the audit log; approved locations are added to location version history.
+
+### GPS diagnostics
+
+When an Admin or Super Admin is signed in, the public navigation page exposes a collapsible GPS diagnostics panel. It summarizes raw and filtered fixes, filtering outcome, GPS confidence and recovery state, route matching and off-route progress, building-detection ambiguity, and arrival status. The snapshot can be copied for troubleshooting; the panel is not shown to public users.
 
 ### Admin building capture
 
@@ -639,6 +653,9 @@ This repository is private and is intended for the SMVITM campus navigation proj
 - **Confirmation-only off-path recovery:** after three sustained off-path readings, the app compares a graph result from the current projected position with the active polyline and offers a different published path only when one exists. The destination remains unchanged and the user confirms the switch.
 - **Stop and retry controls:** live navigation can be stopped explicitly, and GPS capture/navigation can recover from weak fixes or retries without changing the selected route automatically.
 - **Satellite map:** Map/Satellite toggle using free Esri World Imagery (no API key, proper attribution).
+- **Campus drone imagery:** optional Drone map layer using the bundled `frontend/public/campus-drone.jpg`; its image bounds are approximate, so it is a visual reference rather than surveyed navigation data.
+- **Missing-place workflow:** public users can submit GPS- or map-positioned place suggestions; admins can edit, approve, or reject them, with nearby-duplicate confirmation on approval.
+- **Admin GPS diagnostics:** authorized admins can inspect and copy a structured snapshot of GPS confidence, filtering, route matching, building suggestions, and arrival state.
 - **GPS-first building capture:** admins wait for an acceptable fresh fix, review coordinates/accuracy/timestamp, retry if needed, and may fall back to explicit manual/map entry.
 - **Landmark marking during recording:** admins can create new landmarks at their current GPS position while recording a route.
 - **Route editing:** admins can edit route metadata (name, directionality, stairs/ramp/covered, notes) after recording.
