@@ -234,13 +234,13 @@ export default function MapView({
   return (
     <div className={`map ${className}`} style={height ? { height } : undefined}>
       <div ref={el} style={{ width: '100%', height: '100%' }} />
-      <div style={{ position: 'absolute', top: 10, left: 10, zIndex: 500, display: 'flex', gap: 4, background: 'rgba(255,255,255,0.9)', borderRadius: 8, padding: 3, boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}>
+      <div style={{ position: 'absolute', top: 10, left: 10, zIndex: 700, display: 'flex', gap: 4, background: 'rgba(255,255,255,0.9)', borderRadius: 8, padding: 3, boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}>
         <button type="button" onClick={() => handleMapTypeChange('standard')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'standard' ? '#1a73e8' : 'transparent', color: mapType === 'standard' ? '#fff' : '#333', cursor: 'pointer' }}>Map</button>
         <button type="button" onClick={() => handleMapTypeChange('satellite')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'satellite' ? '#1a73e8' : 'transparent', color: mapType === 'satellite' ? '#fff' : '#333', cursor: 'pointer' }}>Satellite</button>
         <button type="button" onClick={() => handleMapTypeChange('drone')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'drone' ? '#1a73e8' : 'transparent', color: mapType === 'drone' ? '#fff' : '#333', cursor: 'pointer' }}>Drone</button>
       </div>
       <button type="button" className="map-my-location" onClick={recenterOnMe} aria-label="My location" title="My location"
-        style={{ position: 'absolute', right: 12, bottom: 16, zIndex: 500, width: 44, height: 44, minHeight: 44, padding: 0, borderRadius: '50%', background: 'rgba(255,255,255,0.95)', border: '1px solid var(--line)', boxShadow: '0 2px 8px rgba(0,0,0,0.2)', fontSize: 20, cursor: 'pointer' }}>
+        style={{ position: 'absolute', right: 12, bottom: 16, zIndex: 650, width: 44, height: 44, minHeight: 44, padding: 0, borderRadius: '50%', background: 'rgba(255,255,255,0.95)', border: '1px solid var(--line)', boxShadow: '0 2px 8px rgba(0,0,0,0.2)', fontSize: 20, cursor: 'pointer' }}>
         📍
       </button>
     </div>
