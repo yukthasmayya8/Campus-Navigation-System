@@ -151,7 +151,18 @@ export default function PublicPage() {
           if (l) setDestSel((cur) => cur || itemFor(l));
         }
       } catch { /* ignore */ }
-    }).catch((e) => setLoadError(e.message));
+    }).catch(async (e) => {
+      // Fallback: use cached/offline snapshot locations if the API is unreachable.
+      try {
+        const snap = await api('/offline/snapshot');
+        if (snap?.locations?.length) {
+          setLocations(snap.locations);
+          setLoadError('');
+          return;
+        }
+      } catch { /* ignore */ }
+      setLoadError(e.message);
+    });
   }, []);
   const sync = () => syncOfflineData().then(refreshCache).catch(() => {});
 
@@ -166,6 +177,9 @@ export default function PublicPage() {
         const snap = await api('/offline/snapshot');
         setAllRoutes(snap.routes || []);
         setGraph(buildGraph(snap.routes || []));
+        if (Array.isArray(snap.locations) && snap.locations.length) {
+          setLocations((cur) => (cur && cur.length ? cur : snap.locations));
+        }
       } catch { /* offline or unavailable; keep empty graph */ }
     })();
     const onOnline = () => { setOnline(true); loadLocations(); sync(); };
