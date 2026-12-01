@@ -178,7 +178,7 @@ export default function LocationManager({ user, onChange }) {
                   <td>
                     <strong>{loc.name}</strong>
                     {loc.imageUrl && <span title="Has photo"> 📷</span>}
-                    <div className="muted" style={{ fontSize: 12 }}>{loc.description?.slice(0, 54) || 'No description'}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>{loc.description?.slice(0, 54) || ''}</div>
                   </td>
                   <td className="mono">{Number(loc.latitude).toFixed(5)}, {Number(loc.longitude).toFixed(5)}</td>
                   <td><span className={`badge ${loc.status}`}>{loc.status}</span></td>
@@ -221,7 +221,7 @@ export default function LocationManager({ user, onChange }) {
                 <div className="loc-card-body">
                   <div className="loc-card-name" style={{ fontSize: 13 }}>GPS capture</div>
                   <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                    <button type="button" className="secondary" onClick={captureLocation} disabled={gps.status === 'waiting' || busy} style={{ width: 'auto' }}>
+                    <button type="button" className="primary" onClick={captureLocation} disabled={gps.status === 'waiting' || busy} style={{ width: '100%', fontSize: 14 }}>
                       {fixLabel}
                     </button>
                     {gps.status === 'waiting' && <button type="button" onClick={gps.cancel}>Cancel capture</button>}
@@ -238,6 +238,11 @@ export default function LocationManager({ user, onChange }) {
                       </div>
                       {Number.isFinite(gps.spreadMeters) && gps.spreadMeters > 0 && (
                         <div className="muted">Position spread during capture: ±{Math.round(gps.spreadMeters)} m</div>
+                      )}
+                      {Number.isFinite(gps.fix?.accuracy) && gps.fix.accuracy > 20 && (
+                        <div className="alert warn" style={{ marginTop: 8, fontSize: 12 }}>
+                          GPS accuracy is ±{Math.round(gps.fix.accuracy)} m (above 20 m). You can still use these values or fine-tune manually.
+                        </div>
                       )}
                     </div>
                   )}

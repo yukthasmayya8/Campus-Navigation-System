@@ -17,6 +17,25 @@ export const DRONE_BOUNDS = [[13.25375, 74.78348], [13.25595, 74.78702]];
 
 const dot = (color, r = 7) => ({ radius: r, color: '#fff', weight: 2.5, fillColor: color, fillOpacity: 1 });
 
+const CATEGORY_COLORS = {
+  Academic: '#1a73e8',
+  Library: '#9334e6',
+  Food: '#f9ab00',
+  Admin: '#d93025',
+  Sports: '#188038',
+  Other: '#5f6368',
+};
+function inferCategory(loc) {
+  const text = `${loc?.name || ''} ${loc?.description || ''}`.toLowerCase();
+  if (/library|reading/.test(text)) return 'Library';
+  if (/canteen|food|cafeteria|mess|snack/.test(text)) return 'Food';
+  if (/admin|office|accounts|principal|placement/.test(text)) return 'Admin';
+  if (/sport|ground|gym|play/.test(text)) return 'Sports';
+  if (/lab|computer|engineering|block|academic|department|class/.test(text)) return 'Academic';
+  return 'Other';
+}
+function categoryColor(loc) { return CATEGORY_COLORS[inferCategory(loc)] || CATEGORY_COLORS.Other; }
+
 /** Route lines, split wherever the recorder marked a signal gap. */
 function routeParts(route) {
   if (!route) return [];
@@ -34,7 +53,7 @@ function routeParts(route) {
  */
 export default function MapView({
   locations = [], route = null, userPosition = null, projectedPosition = null, startId, destinationId,
-  fit = true, followMe = false, onSelectLocation, height, className = '',
+  fit = true, followMe = false, onSelectLocation, onLocateMe, height, className = '',
   mapType: mapTypeProp, onMapTypeChange,
 }) {
   const el = useRef(null);
@@ -48,8 +67,9 @@ export default function MapView({
   const fittedRoute = useRef('');
   const selectRef = useRef(onSelectLocation);
   selectRef.current = onSelectLocation;
+  const locatePending = useRef(false);
   const [ready, setReady] = useState(false);
-  const [mapType, setMapType] = useState(() => (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('campus-map-type')) || mapTypeProp || 'standard');
+  const [mapType, setMapType] = useState(() => (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('campus-map-type')) || mapTypeProp || 'satellite');
   const fitted = useRef('');
 
   // Sync controlled prop
@@ -103,9 +123,9 @@ export default function MapView({
     locations.forEach((l) => {
       const isStart = l.locationId === startId;
       const isDest = l.locationId === destinationId;
-      const color = isDest ? '#d93025' : isStart ? '#188038' : '#1a73e8';
-      const marker = L.circleMarker([l.latitude, l.longitude], dot(color, isStart || isDest ? 10 : 7)).addTo(g);
-      marker.bindTooltip(l.name, { direction: 'top', offset: [0, -6] });
+      const color = isDest ? '#d93025' : isStart ? '#188038' : categoryColor(l);
+      const marker = L.circleMarker([l.latitude, l.longitude], dot(color, isStart || isDest ? 12 : 9)).addTo(g);
+      marker.bindTooltip(l.name, { direction: 'top', offset: [0, -8] });
       if (selectRef.current) {
         marker.on('click', () => selectRef.current(l));
         marker.getElement()?.setAttribute('role', 'button');
@@ -131,9 +151,9 @@ export default function MapView({
     parts.forEach((part) => {
       if (part.length < 2) return;
       const latlngs = part.map((p) => [p.latitude, p.longitude]);
-      L.polyline(latlngs, { color: '#0d47a1', weight: 9, opacity: 0.18, lineCap: 'round', lineJoin: 'round' }).addTo(g);
-      L.polyline(latlngs, { color: '#1a73e8', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(g);
-      L.polyline(latlngs, { color: '#fff', weight: 2, opacity: 0.5, dashArray: '1 14', dashOffset: '7' }).addTo(g);
+      L.polyline(latlngs, { color: '#000', weight: 12, opacity: 0.22, lineCap: 'round', lineJoin: 'round' }).addTo(g);
+      L.polyline(latlngs, { color: '#0b57d0', weight: 8, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(g);
+      L.polyline(latlngs, { color: '#fff', weight: 3, opacity: 0.75, dashArray: '1 16', dashOffset: '8' }).addTo(g);
     });
     if (parts.length > 1) {
       parts.slice(0, -1).forEach((part) => {
@@ -179,6 +199,14 @@ export default function MapView({
     }
   }, [ready, userPosition]);
 
+  // Recenter on the user's position when explicitly requested (My location button).
+  useEffect(() => {
+    if (!ready || !map.current || !locatePending.current) return;
+    if (!userPosition || !Number.isFinite(userPosition.latitude) || !Number.isFinite(userPosition.longitude)) return;
+    try { map.current.setView([userPosition.latitude, userPosition.longitude], Math.max(map.current.getZoom(), 17), { animate: true }); } catch { /* ignore */ }
+    locatePending.current = false;
+  }, [ready, userPosition]);
+
   /* Optional, visually distinct projection on the route (navigation state only). */
   useEffect(() => {
     if (!ready || !map.current) return;
@@ -193,6 +221,15 @@ export default function MapView({
     } else projectedMarker.current.setLatLng(ll);
   }, [ready, projectedPosition]);
 
+  const recenterOnMe = () => {
+    if (userPosition && Number.isFinite(userPosition.latitude) && Number.isFinite(userPosition.longitude)) {
+      try { map.current?.setView([userPosition.latitude, userPosition.longitude], Math.max(map.current.getZoom(), 17), { animate: true }); } catch { /* ignore */ }
+    } else {
+      locatePending.current = true;
+      if (onLocateMe) onLocateMe();
+    }
+  };
+
   // Map type selector (top-left)
   return (
     <div className={`map ${className}`} style={height ? { height } : undefined}>
@@ -202,6 +239,10 @@ export default function MapView({
         <button type="button" onClick={() => handleMapTypeChange('satellite')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'satellite' ? '#1a73e8' : 'transparent', color: mapType === 'satellite' ? '#fff' : '#333', cursor: 'pointer' }}>Satellite</button>
         <button type="button" onClick={() => handleMapTypeChange('drone')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'drone' ? '#1a73e8' : 'transparent', color: mapType === 'drone' ? '#fff' : '#333', cursor: 'pointer' }}>Drone</button>
       </div>
+      <button type="button" className="map-my-location" onClick={recenterOnMe} aria-label="My location" title="My location"
+        style={{ position: 'absolute', right: 12, bottom: 16, zIndex: 500, width: 44, height: 44, minHeight: 44, padding: 0, borderRadius: '50%', background: 'rgba(255,255,255,0.95)', border: '1px solid var(--line)', boxShadow: '0 2px 8px rgba(0,0,0,0.2)', fontSize: 20, cursor: 'pointer' }}>
+        📍
+      </button>
     </div>
   );
 }

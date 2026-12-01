@@ -7,7 +7,7 @@ import SearchBox from '../components/SearchBox.jsx';
 import LocationDetails from '../components/LocationDetails.jsx';
 import { getLocations, searchLocations, getRoutes, getNearest, submitLocationSuggestion, syncOfflineData, offlineStatus, api, me } from '../api.js';
 import { PathTracker } from '../lib/tracker.js';
-import { formatDistance, splitAtTimeGaps, GAP_AFTER_MS } from '../lib/geo.js';
+import { formatDistance, formatWalkTime, splitAtTimeGaps, GAP_AFTER_MS } from '../lib/geo.js';
 import { buildGraph, routeFromPosition, pathGeometry, nearestNode, alternativeFromPosition } from '../lib/routeGraph.js';
 import { resolveBuilding, trackBuilding, navigationSource, formatBuildingStatus } from '../lib/buildingDetection.js';
 import { captureBestPosition, normalisePosition, secureContextAllowed, gpsConfidence, formatFixCoordinates, validateCoordinateInput } from '../lib/geolocation.js';
@@ -50,6 +50,9 @@ export default function PublicPage() {
   const [graph, setGraph] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [landed, setLanded] = useState(false);
+  const [firstTip, setFirstTip] = useState(() => {
+    try { return localStorage.getItem('campus-nav-first-tip') !== '1'; } catch { return true; }
+  });
   const [category, setCategory] = useState('All');
   const [startSel, setStartSel] = useState(null);
   const [destSel, setDestSel] = useState(null);
@@ -118,9 +121,37 @@ export default function PublicPage() {
   }, []);
 
   const refreshCache = () => offlineStatus().then(setCache).catch(() => {});
+
+  useEffect(() => {
+    try {
+      if (startSel?.id) localStorage.setItem('campus-nav-last-start', String(startSel.id));
+      else localStorage.removeItem('campus-nav-last-start');
+    } catch { /* ignore */ }
+  }, [startSel]);
+  useEffect(() => {
+    try {
+      if (destSel?.id) localStorage.setItem('campus-nav-last-dest', String(destSel.id));
+      else localStorage.removeItem('campus-nav-last-dest');
+    } catch { /* ignore */ }
+  }, [destSel]);
   const loadLocations = useCallback(() => {
     setLoadError('');
-    getLocations().then(setLocations).catch((e) => setLoadError(e.message));
+    getLocations().then((locs) => {
+      setLocations(locs || []);
+      // Lightly restore the last used start/destination (optional).
+      try {
+        const sid = localStorage.getItem('campus-nav-last-start');
+        const did = localStorage.getItem('campus-nav-last-dest');
+        if (sid) {
+          const l = (locs || []).find((x) => String(x.locationId) === sid);
+          if (l) setStartSel((cur) => cur || itemFor(l));
+        }
+        if (did) {
+          const l = (locs || []).find((x) => String(x.locationId) === did);
+          if (l) setDestSel((cur) => cur || itemFor(l));
+        }
+      } catch { /* ignore */ }
+    }).catch((e) => setLoadError(e.message));
   }, []);
   const sync = () => syncOfflineData().then(refreshCache).catch(() => {});
 
@@ -396,7 +427,12 @@ export default function PublicPage() {
       chooseRoute(pseudoRoute, 'My GPS position');
       setNotice(warning || `Route calculated from your GPS position (≈ ${formatDistance(res.distance)}). Follow the highlighted path.`);
 
-    } catch (e) { setGpsNote(e.message || 'Could not get your position.'); }
+    } catch (e) {
+      const msg = e?.message || 'Could not get your position.';
+      if (e?.code === 'poor_accuracy' || /accuracy/i.test(msg)) setGpsNote('GPS is weak right now. Prefer selecting a starting building.');
+      else if (e?.code === 1 || /permission/i.test(msg)) setGpsNote('Location permission denied. Allow location access in your browser settings, then retry.');
+      else setGpsNote(msg);
+    }
     finally { setLocatingMe(false); }
   }
 
@@ -421,7 +457,12 @@ export default function PublicPage() {
       setNotice('GPS fix captured. Review the building suggestion below; nothing was set as your start automatically.');
       // A building suggestion is only a suggestion. `startSel` is never written here:
       // the user must explicitly choose it as the navigation source.
-    } catch (e) { setGpsNote(e.message || 'Could not get your location. Pick a starting building manually.'); }
+    } catch (e) {
+      const msg = e?.message || 'Could not get your location. Pick a starting building manually.';
+      if (e?.code === 'poor_accuracy' || /accuracy/i.test(msg)) setGpsNote('GPS is weak right now. Prefer selecting a starting building.');
+      else if (e?.code === 1 || /permission/i.test(msg)) setGpsNote('Location permission denied. Allow location access in your browser settings, then retry.');
+      else setGpsNote(msg);
+    }
     finally { setLocatingMe(false); }
   }
 
@@ -554,7 +595,7 @@ export default function PublicPage() {
               <div className="loc-card">
                 <div className="loc-card-body">
                   <div className="loc-card-name">{destLoc.name}</div>
-                  <div className="loc-card-desc">{destLoc.description || 'No description available.'}</div>
+                  {destLoc.description && <div className="loc-card-desc">{destLoc.description}</div>}
                 </div>
               </div>
             )}
@@ -661,7 +702,7 @@ export default function PublicPage() {
                   : <div className="loc-card-img-placeholder">🏢</div>}
                 <div className="loc-card-body">
                   <div className="loc-card-name">{destLoc.name}</div>
-                  <div className="loc-card-desc">{destLoc.description || 'No description available.'}</div>
+                  {destLoc.description && <div className="loc-card-desc">{destLoc.description}</div>}
                   <button type="button" className="secondary" style={{ marginTop: 9, width: '100%', fontSize: 13 }} onClick={() => setDetailsId(destLoc.locationId)}>
                     View photos & details
                   </button>
@@ -674,16 +715,23 @@ export default function PublicPage() {
                 <div className="section-title" style={{ marginBottom: 8 }}>Campus buildings</div>
                 <div className="chip-row" role="group" aria-label="Filter by category">
                   {categories.map((c) => (
-                    <button key={c} type="button" className={`chip-btn${category === c ? ' active' : ''}`} onClick={() => setCategory(c)}>{c}</button>
+                    <button key={c} type="button" className={`chip-btn${category === c ? ' active' : ''}`} onClick={() => setCategory(c)}>{{ All:'🗂️', Academic:'🎓', Library:'📚', Food:'🍽️', Admin:'🏛️', Sports:'⚽', Other:'📍' }[c] || '📍'} {c}</button>
                   ))}
                 </div>
-                {locations.length === 0 && !loadError && <p className="muted">Loading buildings…</p>}
-                {locations.length > 0 && visible.length === 0 && <div className="alert info">No buildings in this category.</div>}
+                {locations.length === 0 && !loadError && (
+                  <div className="skeleton-list">{[1,2,3].map((i) => <div key={i} className="skeleton-card" />)}</div>
+                )}
+                {locations.length > 0 && visible.length === 0 && (
+                  <div className="empty-state">
+                    <div className="empty-icon">🏢</div>
+                    <div>No buildings in this category yet.</div>
+                  </div>
+                )}
                 <div className="building-list">
                   {visible.map((l) => (
                     <button key={l.locationId} type="button" className="building-card" onClick={() => chooseDestination(l)}>
                       <b>{l.name}</b>
-                      <span>{inferCategory(l)} · {(l.description || 'No description available.').slice(0, 80)}{(l.description || '').length > 80 ? '…' : ''}</span>
+                      <span>{inferCategory(l)}{l.description ? ` · ${l.description.slice(0, 80)}${l.description.length > 80 ? '…' : ''}` : ''}</span>
                     </button>
                   ))}
                 </div>
@@ -694,6 +742,9 @@ export default function PublicPage() {
 
         {routeMsg && <div className="alert info">{routeMsg}</div>}
 
+        {busy && (
+          <div className="skeleton-list">{[1,2].map((i) => <div key={i} className="skeleton-card" />)}</div>
+        )}
         {routes && !selected && !navigating && (
           <div>
             <div className="section-title" style={{ marginBottom: 8 }}>
@@ -719,7 +770,18 @@ export default function PublicPage() {
                 </button>
               ))}
             </div>
-            {routes.length === 0 && <div className="alert info">No verified route is currently available between these buildings.</div>}
+            {routes.length === 0 && (
+              <div className="empty-card">
+                <div className="empty-icon">🗺️</div>
+                <div className="empty-title">No verified walking route found between these places yet.</div>
+                <div className="empty-sub">Try another start, use your current location, or suggest this path for admin review.</div>
+                <div className="empty-actions">
+                  <button type="button" className="secondary" onClick={() => setSuggestOpen(true)}>Suggest this path / missing place</button>
+                  <button type="button" className="secondary" onClick={() => { setStartSel(null); setNotice('Choose a different starting building.'); }}>Try a different starting point</button>
+                  <button type="button" onClick={useMyLocation} disabled={locatingMe}>{locatingMe ? 'Detecting…' : 'Use my current location instead'}</button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -728,8 +790,8 @@ export default function PublicPage() {
             {navInfo?.arrived ? (
               <div className="arrived-screen">
                 <div className="arrived-icon">🎉</div>
-                <div className="arrived-title">You've arrived!</div>
-                <div className="arrived-sub">Welcome to {destLoc?.name || destSel?.label}</div>
+                <div className="arrived-title">You've arrived! 🎉</div>
+                <div className="arrived-sub">Great walk — welcome to {destLoc?.name || destSel?.label}</div>
                 <button type="button" className="primary" style={{ marginTop: 14 }} onClick={() => { stopNav(); setSelected(null); setRoutes(null); setNotice(''); }}>
                   Plan another route
                 </button>
@@ -762,8 +824,8 @@ export default function PublicPage() {
             {navInfo?.arrived ? (
               <div className="arrived-screen">
                 <div className="arrived-icon">🎉</div>
-                <div className="arrived-title">You've arrived!</div>
-                <div className="arrived-sub">Welcome to {destLoc?.name || destSel?.label}</div>
+                <div className="arrived-title">You've arrived! 🎉</div>
+                <div className="arrived-sub">Great walk — welcome to {destLoc?.name || destSel?.label}</div>
                 <button type="button" className="primary" style={{ marginTop: 14 }} onClick={() => { stopNav(); setSelected(null); setRoutes(null); setNotice(''); }}>
                   Plan another route
                 </button>
@@ -773,7 +835,7 @@ export default function PublicPage() {
                 <div className="nav-panel">
                   <div className="nav-stats">
                     <div className="nav-stat">
-                      <div className="nav-stat-value">{navInfo ? formatDistance(navInfo.remainingMeters) : '—'}</div>
+                      <div className="nav-stat-value">{navInfo ? `${formatDistance(navInfo.remainingMeters)} · ${formatWalkTime(navInfo.remainingMeters)}` : '—'}</div>
                       <div className="nav-stat-label">Remaining on route</div>
                     </div>
                     <div className="nav-stat">
@@ -795,7 +857,11 @@ export default function PublicPage() {
                       <span><span className={`gps-dot ${Number.isFinite(rawGps.accuracy) && rawGps.accuracy <= 30 ? 'good' : 'poor'}`} /> {Number.isFinite(rawGps.accuracy) ? `${Math.round(rawGps.accuracy)} m` : 'unknown'}</span>
                     </div>
                   )}
-                  {rawGps && <div className="nav-next mono" style={{ fontSize: 11 }}>Device GPS: {formatFixLine(rawGps)}</div>}
+                  <div className="nav-next" style={{ justifyContent: 'space-between' }}>
+                     <span><strong>GPS quality</strong></span>
+                     <span><span className={`gps-dot ${gpsState === 'high' || gpsState === 'moderate' ? 'good' : 'poor'}`} /> {gpsState === 'high' ? 'High' : gpsState === 'moderate' ? 'Moderate' : gpsState === 'recovering' ? 'Recovering' : 'Low'}</span>
+                   </div>
+                   {rawGps && <div className="nav-next mono" style={{ fontSize: 11 }}>Device GPS: {formatFixLine(rawGps)}</div>}
                   <div className="nav-next mono" style={{ fontSize: 11 }}>GPS state: {gpsState}</div>
                   {filteredGps && <div className="nav-next mono" style={{ fontSize: 11 }}>Route fix: {formatFixLine(filteredGps)}</div>}
                   {navInfo?.projected && (
@@ -811,8 +877,11 @@ export default function PublicPage() {
                     </div>
                   )}
                   {navInfo?.offPath && (
-                    <div className="alert warn" style={{ marginBottom: 9 }}>
-                      You appear off the recorded path. Your route is unchanged; review any verified suggestion below before switching.
+                    <div className="alert info" style={{ marginBottom: 9 }}>
+                      <div>You’re a little off the recorded path. Your route is unchanged — keep following or recalculate from here.</div>
+                      <button type="button" className="primary" style={{ marginTop: 10 }} onClick={routeFromMyLocation} disabled={locatingMe}>
+                        {locatingMe ? 'Recalculating…' : 'Recalculate from here'}
+                      </button>
                     </div>
                   )}
                   {selectedHasGap && (
@@ -899,8 +968,36 @@ export default function PublicPage() {
           startId={startSel?.id || null}
           destinationId={destSel?.id || null}
           followMe={followMe && navigating}
+          onLocateMe={useMyLocation}
           onSelectLocation={(l) => { setDetailsId(l.locationId); setLanded(true); setSheet('half'); }}
         />
+        {firstTip && (
+          <div className="first-tip-card">
+            <div>
+              <strong>Tip:</strong> Search any building or tap Plan a walk to get started.
+              {(() => {
+                const s = locations.find((l) => /library|reading/i.test(`${l.name} ${l.description || ''}`));
+                const d = locations.find((l) => /canteen|food|cafeteria|mess|snack/i.test(`${l.name} ${l.description || ''}`));
+                return s && d ? <div className="muted" style={{ marginTop: 4 }}>Try {s.name} → {d.name}</div> : null;
+              })()}
+            </div>
+            <div className="first-tip-actions">
+              {(() => {
+                const s = locations.find((l) => /library|reading/i.test(`${l.name} ${l.description || ''}`));
+                const d = locations.find((l) => /canteen|food|cafeteria|mess|snack/i.test(`${l.name} ${l.description || ''}`));
+                return s && d ? (
+                  <button type="button" className="secondary" onClick={() => {
+                    setLanded(true); resetPlanning(); setStartSel(itemFor(s)); setDestSel(itemFor(d)); setSheet('half');
+                    try { localStorage.setItem('campus-nav-first-tip', '1'); } catch {}
+                    setFirstTip(false);
+                    setNotice(`Suggested route: ${s.name} → ${d.name}. Tap Find routes.`);
+                  }}>Try suggested route</button>
+                ) : null;
+              })()}
+              <button type="button" onClick={() => { try { localStorage.setItem('campus-nav-first-tip', '1'); } catch {} setFirstTip(false); }}>Dismiss</button>
+            </div>
+          </div>
+        )}
       </div>
 
       <header className="public-header">
@@ -911,7 +1008,7 @@ export default function PublicPage() {
         <div className="header-actions">
           <span className={`pill-link ${online ? 'online' : ''}`} title={online ? 'Online' : 'Offline — saved data is used'}>
             <span className="gps-dot" style={{ background: online ? 'var(--success)' : 'var(--warn)' }} />
-            {online ? 'Online' : 'Offline'}
+            {online ? 'Online' : 'Offline (saved data)'}
           </span>
           <Link to="/admin/login" className="pill-link">Admin</Link>
         </div>

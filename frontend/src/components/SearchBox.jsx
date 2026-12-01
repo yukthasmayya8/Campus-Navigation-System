@@ -21,6 +21,21 @@ const VOICE_MESSAGE = {
  *
  * Props: id, value ({id,label}|null), onSelect(item|null), fetchItems(q), placeholder, disabled.
  */
+function highlightMatch(text, query) {
+  const source = String(text || '');
+  const q = String(query || '').trim();
+  if (!q) return source;
+  const idx = source.toLowerCase().indexOf(q.toLowerCase());
+  if (idx === -1) return source;
+  return (
+    <>
+      {source.slice(0, idx)}
+      <mark className="search-highlight">{source.slice(idx, idx + q.length)}</mark>
+      {source.slice(idx + q.length)}
+    </>
+  );
+}
+
 export default function SearchBox({ id, value, onSelect, fetchItems, placeholder = 'Search buildings…', disabled = false }) {
   const uid = useId();
   const inputId = id || `${uid}-search`;
@@ -219,8 +234,8 @@ export default function SearchBox({ id, value, onSelect, fetchItems, placeholder
             >
               <span className="search-item-icon" aria-hidden="true">{item.icon || '🏢'}</span>
               <span>
-                <div className="search-item-name">{item.label}</div>
-                {item.sublabel && <div className="search-item-dist">{item.sublabel}</div>}
+                <div className="search-item-name">{highlightMatch(item.label, text)}</div>
+                {item.sublabel && <div className="search-item-dist">{highlightMatch(item.sublabel, text)}</div>}
               </span>
             </li>
           ))}
