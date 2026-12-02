@@ -117,6 +117,10 @@ export function useGpsRecorder({ onPoint } = {}) {
           return;
         }
 
+        // Path quality: at most one accepted fix per second; duplicates from the
+        // device's own GPS output stream are dropped before they reach the path.
+        if (lastRef.current && now - lastRef.current.time < 1000) return;
+
         // A new fix after an interruption: mark a gap instead of drawing a straight line silently.
         if (interruptionAtRef.current != null) {
           const gapMs = Date.now() - interruptionAtRef.current;
