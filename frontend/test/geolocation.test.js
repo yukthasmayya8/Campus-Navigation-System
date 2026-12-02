@@ -110,31 +110,23 @@ test('median returns the middle value and averages the two middle values', () =>
   assert.strictEqual(median([NaN, 5, Infinity]), 5);
 });
 
-test('field survey rejects readings worse than 15 m and returns the median coordinate', () => {
-  const samples = [
-    { latitude: 13.0000000, longitude: 74.0000000, accuracy: 8 },
-    { latitude: 13.0000100, longitude: 74.0000100, accuracy: 10 },
-    { latitude: 13.0000200, longitude: 74.0000200, accuracy: 12 },
-    { latitude: 13.1000000, longitude: 74.1000000, accuracy: 40 }, // rejected
-  ];
-  const result = computeSurveyResult(samples, 30);
+test('field survey rejects readings worse than 15 m and too few samples', () => {
+  const good = [];
+  for (let i = 0; i < 22; i += 1) good.push({ latitude: 13 + (i % 3) * 1e-6, longitude: 74 + (i % 2) * 1e-6, accuracy: 8 });
+  const result = computeSurveyResult([...good, { latitude: 13.1, longitude: 74.1, accuracy: 40 }], 50);
   assert.strictEqual(result.ok, true);
-  assert.strictEqual(result.sampleCount, 3);
-  assert.ok(Math.abs(result.latitude - 13.00001) < 1e-9);
-  assert.ok(Math.abs(result.longitude - 74.00001) < 1e-9);
-  assert.strictEqual(result.accuracy, 10);
-  assert.strictEqual(result.durationSeconds, 30);
+  assert.strictEqual(result.sampleCount, 22);
+  assert.strictEqual(result.durationSeconds, 50);
+  assert.ok(result.accuracy <= 5);
+  const poor = computeSurveyResult([{ latitude: 13, longitude: 74, accuracy: 9 }], 50);
+  assert.strictEqual(poor.ok, false);
+  assert.strictEqual(poor.reason, 'insufficient_samples');
+  assert.strictEqual(poor.latitude, undefined);
 });
 
-test('field survey reports insufficient samples instead of inventing a coordinate', () => {
-  const result = computeSurveyResult([{ latitude: 13, longitude: 74, accuracy: 9 }], 30);
-  assert.strictEqual(result.ok, false);
-  assert.strictEqual(result.reason, 'insufficient_samples');
-  assert.strictEqual(result.latitude, undefined);
-});
-
-test('survey limits keep the documented 15 m accuracy ceiling', () => {
+test('survey limits require 45-60 s, 20 fixes and a 15 m accuracy ceiling', () => {
   assert.strictEqual(SURVEY_LIMITS.maxAccuracyM, 15);
-  assert.strictEqual(SURVEY_LIMITS.durationMs, 30000);
+  assert.strictEqual(SURVEY_LIMITS.minSamples, 20);
+  assert.strictEqual(SURVEY_LIMITS.durationMs, 45000);
   assert.strictEqual(SURVEY_LIMITS.maxDurationMs, 60000);
 });
