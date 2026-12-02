@@ -62,7 +62,7 @@ The system does not infer paths from roads or building coordinates. Approved rou
 - Step, ramp, covered-path, and waypoint metadata
 - Live position tracking and off-path alerts
 - Recorded-route navigation with arrival detection and user-confirmed alternatives
-- Field Survey Mode metadata capture for administrators (median sampling)
+- Field Survey Mode metadata capture for administrators (median sampling with MAD outlier rejection and 95% radius)
 - Shareable route deep links (`?from=<id>&to=<id>`), compass heading, spoken English/Kannada guidance, accessibility-first stairs filter, "Recorded" trust labels
 - IndexedDB and service-worker offline support
 
@@ -79,7 +79,7 @@ The system does not infer paths from roads or building coordinates. Approved rou
 - Super Admin restoration and account management
 - Audit-log review
 - Admin-only GPS diagnostics with a copyable troubleshooting snapshot
-- Field Survey Mode: collect a 30–60 s median GPS sample (15 m accuracy ceiling, median across accepted fixes) and persist survey metadata with the location
+- Field Survey Mode: collect a 45–60 s field survey at the building entrance (≥20 fixes within a 15 m accuracy ceiling), reject MAD outliers, and persist a local-frame centre with its 95% radius plus survey method and session history with the location
 - Admin analytics: operational count cards only (no usage/failure event pipeline yet)
 
 ## How features work
@@ -152,7 +152,7 @@ Live navigation uses `navigator.geolocation.watchPosition` with high-accuracy mo
 
 Accepted fixes are map-matched against the selected recorded polyline. The tracker considers GPS accuracy, continuity with the previous matched segment, and distance to candidate segments rather than relying only on the geometrically nearest segment. Remaining distance is calculated by adding the rest of the matched segment and the complete distance of later usable segments. Marked GPS gaps are not filled by invented straight lines; the match also exposes a coarse confidence state.
 
-The off-path threshold is `max(30 m, accuracy × 2)`. Off-path detection requires three consecutive accepted fixes beyond this threshold. Arrival is checked on the final recorded segment with a remaining-distance allowance of `15 m + min(accuracy, 5 m)`; the fix must also remain within that same allowance of the route.
+The off-path threshold is `max(30 m, accuracy × 2)`. Off-path detection requires three consecutive accepted fixes beyond this threshold. Arrival is declared only after two consecutive accepted fixes remain within `max(arrival allowance, accuracy)` of the final segment (and of a surveyed entrance, when one is known); the fix must also remain within that same allowance of the route.
 
 The UI reports an off-path warning and may offer a different published graph path from the current GPS position to the chosen destination. The user must choose an alternative to switch; the application does not automatically change the selected route or continuously recalculate it. GPS gaps are not treated as walkable distance during live progress tracking.
 
@@ -173,6 +173,7 @@ Map matching considers distance to each segment, continuity with the previous ma
 Administrators record real walking paths with `navigator.geolocation.watchPosition`. The recorder:
 
 - Rejects fixes with accuracy worse than 25 metres
+- Accepts at most one fix per second (1 Hz throttle on accepted points)
 - Ignores fixes less than 3 metres from the previous accepted point
 - Rejects implied movement above 10 m/s
 - Starts an independent segment after a 15-second or explicitly marked interruption
@@ -198,7 +199,7 @@ The admin console supports:
 - Version comparison and Super Admin restoration
 - Admin account management
 - Audit-log review
-- Field Survey Mode (median GPS sampling with accuracy/sample/duration metadata)
+- Field Survey Mode (45–60 s MAD-outlier survey, 95% radius, survey method and session history metadata)
 - GPS diagnostics and building capture helpers
 
 All mutating routes require authentication and role checks. Route and location updates use optimistic version locking.
@@ -551,6 +552,8 @@ npm run build
 npx tsc --noEmit
 ```
 
+Frontend automated suite: **68/68 PASS** (position filter, tracker, recorded-route lookup, route graph, survey statistics, GPS diagnostics, speech, compass).
+
 ### Backend
 
 ```bash
@@ -679,7 +682,7 @@ This repository is private and is intended for the SMVITM campus navigation proj
 - **Landmark marking during recording:** admins can create new landmarks at their current GPS position while recording a route.
 - **Route editing:** admins can edit route metadata (name, directionality, stairs/ramp/covered, notes) after recording.
 - **GPS-gap acknowledgement:** publishing a route containing GPS gaps longer than the configured threshold requires an explicit `acknowledgeGaps` acknowledgement; otherwise the backend rejects with `409 GPS_GAPS_UNACKNOWLEDGED`.
-- **Field Survey Mode:** administrators collect a median GPS position over 30–60 s (rejecting fixes worse than 15 m, requiring a minimum accepted sample count) and persist survey accuracy, timestamp, surveyor, sample count, and duration with the location.
+- **Field Survey Mode:** administrators collect a 45–60 s field survey at the building entrance (≥20 accepted fixes within a 15 m accuracy ceiling, MAD outlier rejection, 95% radius reported as accuracy), may repeat sessions for two-session comparison, and persist survey method plus session history with the location.
 - **Novelty hardening:** shareable route deep links (`?from=&to=`), compass heading UI, spoken English/Kannada guidance, accessibility-first stairs filter, and "Recorded" trust labels.
 - **PWA/offline:** service worker caches shell + assets + viewed tiles; IndexedDB caches locations/routes; offline banner and fallback.
 - **Same-origin API proxy:** Netlify/Vercel proxy `/api` and `/uploads` to Render for reliable cookie auth.

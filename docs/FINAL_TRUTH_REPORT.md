@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | Backend logic tests | **PASS** | 9/9 (`backend/test/logic.test.js`) |
 | Backend integration tests | **PASS** | 11/11 (`backend/test/integration.test.js`) incl. Field Survey metadata persistence and GPS-gap acknowledgement |
-| Frontend automated tests | **PASS** | 48/48 (`frontend/test/*.test.js`) incl. survey math, speech, compass support |
+| Frontend automated tests | **PASS** | 68/68 (`frontend/test/*.test.js`) incl. position filter, tracker, recorded-route lookup, route graph, survey statistics, GPS diagnostics, speech, compass |
 | TypeScript check | **PASS** | `npx tsc --noEmit` clean |
 | Production build | **PASS** | `npm run build` succeeded (Vite); chunk-size warning only |
 | Backend health endpoint | **PASS** | `GET /api/health` → `{"status":"ok"}` locally |
@@ -28,6 +28,9 @@
 2. Implemented and tested **Field Survey Mode metadata persistence** (create/update/read/version snapshot) plus admin UI wiring and frontend median/survey math tests. `surveyedBy` now set only when survey metadata is supplied.
 3. Added **novelty hardening**: shareable route deep links (`?from=&to=`), compass heading UI, spoken English/Kannada guidance, accessibility-first stairs filter, "Recorded" trust labels.
 4. Fixed **`render.yaml`** build command to `npm install --omit=dev`.
+5. Reworked the **survey statistics** into a pure module: MAD outlier rejection (z = 3.5), inverse-variance weighted mean, 95th-percentile radius of retained samples reported as the survey accuracy, two-session comparison flag (>8 m), and control-point error stats (mean/max/p95).
+6. Fixed the **admin recorder publish flow**: the publish request now forwards the GPS-gap acknowledgement (`acknowledgeGaps`) computed from marked gaps, so gap-containing recordings can actually be published.
+7. Added a **1 Hz throttle** to accepted recorder fixes and kept the backend error handler logging method + request path only (privacy-safe error responses).
 
 ## 4. Outstanding limitations (no claim beyond this)
 
