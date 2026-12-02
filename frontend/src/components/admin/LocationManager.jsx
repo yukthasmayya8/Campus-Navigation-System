@@ -8,10 +8,15 @@ import HistoryPanel from './HistoryPanel.jsx';
 import { useLocationCapture } from '../../hooks/useLocationCapture.js';
 import { useFieldSurvey } from '../../hooks/useFieldSurvey.js';
 import { formatFixCoordinates, validateCoordinateInput, SURVEY_LIMITS } from '../../lib/geolocation.js';
+import { compareSurveySessions } from '../../lib/survey.js';
+import { haversine } from '../../lib/geo.js';
 
 const EMPTY = { name: '', description: '', latitude: '', longitude: '', imageUrl: '', confirmNearby: false };
 const NO_FIX_META = { source: '', accuracy: null, timestamp: null, quality: null };
-const NO_SURVEY = { surveyAccuracy: null, surveyedAt: null, surveySampleCount: null, surveyDurationSeconds: null };
+const NO_SURVEY = {
+  surveyAccuracy: null, surveyedAt: null, surveySampleCount: null,
+  surveyDurationSeconds: null, surveyMethod: null, surveySessions: null,
+};
 
 export default function LocationManager({ user, onChange }) {
   const [locations, setLocations] = useState([]);
@@ -27,6 +32,9 @@ export default function LocationManager({ user, onChange }) {
   const [history, setHistory] = useState(null);
   const [gpsMeta, setGpsMeta] = useState(NO_FIX_META);
   const [surveyMeta, setSurveyMeta] = useState(NO_SURVEY);
+  const [surveySessions, setSurveySessions] = useState([]);
+  const [surveyComparison, setSurveyComparison] = useState(null);
+  const [movedFromSurveyM, setMovedFromSurveyM] = useState(null);
   const gps = useLocationCapture();
   const survey = useFieldSurvey();
   const fileRef = useRef(null);
@@ -43,7 +51,10 @@ export default function LocationManager({ user, onChange }) {
     const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
     setForm((f) => ({ ...f, [k]: value }));
     // A hand-edited coordinate is no longer the captured fix, so hide GPS accuracy metadata.
-    if (k === 'latitude' || k === 'longitude') { setGpsMeta(NO_FIX_META); setSurveyMeta(NO_SURVEY); }
+    if (k === 'latitude' || k === 'longitude') {
+      setGpsMeta(NO_FIX_META); setSurveyMeta(NO_SURVEY);
+      setSurveySessions([]); setSurveyComparison(null); setMovedFromSurveyM(null);
+    }
   };
 
   function closeEditor() {
@@ -51,6 +62,7 @@ export default function LocationManager({ user, onChange }) {
     survey.reset();
     setGpsMeta(NO_FIX_META);
     setSurveyMeta(NO_SURVEY);
+    setSurveySessions([]); setSurveyComparison(null); setMovedFromSurveyM(null);
     setEditing(null);
   }
 
@@ -59,6 +71,7 @@ export default function LocationManager({ user, onChange }) {
     survey.reset();
     setGpsMeta(NO_FIX_META);
     setSurveyMeta(NO_SURVEY);
+    setSurveySessions([]); setSurveyComparison(null); setMovedFromSurveyM(null);
     setEditing('new'); setForm(EMPTY); setErr(''); setMsg('');
   }
 
@@ -71,7 +84,11 @@ export default function LocationManager({ user, onChange }) {
       surveyedAt: loc.surveyedAt ?? null,
       surveySampleCount: loc.surveySampleCount ?? null,
       surveyDurationSeconds: loc.surveyDurationSeconds ?? null,
+      surveyMethod: loc.surveyMethod ?? null,
+      surveySessions: loc.surveySessions ?? null,
     });
+    setSurveySessions(Array.isArray(loc.surveySessions) ? loc.surveySessions : []);
+    setSurveyComparison(null); setMovedFromSurveyM(null);
     setEditing(loc);
     setForm({
       name: loc.name, description: loc.description || '',
@@ -98,13 +115,23 @@ export default function LocationManager({ user, onChange }) {
     const coords = formatFixCoordinates({ latitude: result.latitude, longitude: result.longitude });
     setForm((f) => ({ ...f, latitude: coords.latitude, longitude: coords.longitude }));
     setGpsMeta(NO_FIX_META);
+    setMovedFromSurveyM(null);
+    const session = {
+      latitude: result.latitude, longitude: result.longitude,
+      accuracy: result.accuracy, samples: result.sampleCount, at: result.capturedAt,
+    };
+    const sessions = [...surveySessions, session];
+    setSurveySessions(sessions);
+    if (sessions.length >= 2) setSurveyComparison(compareSurveySessions(sessions[0], sessions[sessions.length - 1]));
     setSurveyMeta({
       surveyAccuracy: result.accuracy,
       surveyedAt: result.capturedAt,
       surveySampleCount: result.sampleCount,
       surveyDurationSeconds: result.durationSeconds,
+      surveyMethod: result.surveyMethod,
+      surveySessions: sessions,
     });
-    setMsg(`Field survey complete: median of ${result.sampleCount} samples over ${result.durationSeconds}s (±${Math.round(result.accuracy)} m, spread ${result.spreadMeters} m). Cross-check against satellite imagery before saving.`);
+    setMsg(`Field survey complete: ${result.sampleCount} fixes over ${result.durationSeconds}s, 95% radius ±${result.accuracy} m (spread ${result.spreadMeters} m). Cross-check against satellite imagery before saving.`);
   }
 
   async function handleUpload(e) {
@@ -180,7 +207,7 @@ export default function LocationManager({ user, onChange }) {
     : gps.status === 'captured' ? 'Recapture location'
       : gps.status === 'error' ? 'Retry location capture' : '📍 Capture My Current Location';
   const surveyLabel = survey.status === 'surveying' ? 'Surveying…'
-    : survey.status === 'done' ? 'Re-run field survey (30 s)' : '🧭 Field survey (30 s)';
+    : survey.status === 'done' ? 'Re-run field survey (45 s)' : '🧭 Field survey (45 s)';
 
   return (
     <section>
@@ -292,7 +319,7 @@ export default function LocationManager({ user, onChange }) {
                 <div className="loc-card-body">
                   <div className="loc-card-name" style={{ fontSize: 13 }}>Field survey mode</div>
                   <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                    Stand at the building entrance. Collects samples for 30 s, rejects readings worse than {SURVEY_LIMITS.maxAccuracyM} m, and stores the median coordinate with survey accuracy, timestamp and your administrator ID.
+                    Stand at the building entrance (not the roof centre). Collects fixes for {Math.round(SURVEY_LIMITS.durationMs / 1000)}-{Math.round(SURVEY_LIMITS.maxDurationMs / 1000)} s, needs at least {SURVEY_LIMITS.minSamples} fixes at or below {SURVEY_LIMITS.maxAccuracyM} m, and stores a local-frame centre, its 95% radius, method, timestamp and your administrator ID.
                   </div>
                   {surveyMeta.surveyedAt && (
                     <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
@@ -305,12 +332,27 @@ export default function LocationManager({ user, onChange }) {
                     </button>
                     {survey.status === 'surveying' && <button type="button" onClick={survey.cancel}>Cancel survey</button>}
                   </div>
-                  {survey.message && <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>{survey.message}</div>}
+                  {(survey.status === 'surveying' || survey.progress?.count > 0) && (
+                      <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+                        Live: {survey.progress?.count || 0}/{SURVEY_LIMITS.minSamples} fixes · current ±{survey.progress?.accuracy == null ? '?' : Math.round(survey.progress.accuracy)} m · spread ±{Math.round(survey.progress?.spreadMeters || 0)} m
+                      </div>
+                    )}
+                    {surveyComparison && (
+                      <div className={`alert ${surveyComparison.flag ? 'warn' : 'success'}`} style={{ fontSize: 12, marginTop: 8 }}>
+                        {surveyComparison.message}
+                      </div>
+                    )}
+                    {movedFromSurveyM != null && (
+                      <div className="alert warn" style={{ fontSize: 12, marginTop: 8 }}>
+                        Marker moved {movedFromSurveyM} m from the surveyed point. Survey metadata was cleared — re-survey before saving as verified.
+                      </div>
+                    )}
+                    {survey.message && <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>{survey.message}</div>}
                   {survey.error && <div className="alert warn" style={{ marginTop: 8, fontSize: 12 }}>{survey.error}</div>}
                   {survey.result && (
                     <div style={{ marginTop: 8, fontSize: 12 }}>
                       <div className="mono">{Number(survey.result.latitude).toFixed(7)}, {Number(survey.result.longitude).toFixed(7)}</div>
-                      <div className="muted">Median of {survey.result.sampleCount} accepted samples · spread ±{survey.result.spreadMeters} m. Cross-check this pin against satellite imagery.</div>
+                      <div className="muted">{survey.result.sampleCount} retained fixes · 95% radius ±{survey.result.accuracy} m · spread ±{survey.result.spreadMeters} m · {survey.result.surveyMethod}. Cross-check this pin against satellite imagery.</div>
                     </div>
                   )}
                 </div>
@@ -328,8 +370,15 @@ export default function LocationManager({ user, onChange }) {
               <LocationPicker
                 value={pickerValue}
                 onChange={(v) => {
+                  const moved = surveyMeta.surveyedAt && Number.isFinite(Number(form.latitude)) && Number.isFinite(Number(form.longitude))
+                    ? haversine(
+                      { latitude: Number(form.latitude), longitude: Number(form.longitude) },
+                      { latitude: v.lat, longitude: v.lng },
+                    ) : null;
+                  setMovedFromSurveyM(moved == null ? null : Number(moved.toFixed(1)));
                   setForm((f) => ({ ...f, latitude: v.lat.toFixed(7), longitude: v.lng.toFixed(7) }));
-                  setGpsMeta(NO_FIX_META);
+                  setGpsMeta(NO_FIX_META); setSurveyMeta(NO_SURVEY);
+                  setSurveySessions([]); setSurveyComparison(null);
                 }}
                 others={locations.filter((l) => editing === 'new' || l.locationId !== editing.locationId)}
                 accuracyM={gpsMeta.source === 'gps' && gps.fix ? gps.fix.accuracy : null}
