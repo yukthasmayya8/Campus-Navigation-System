@@ -154,3 +154,6 @@ ALTER TABLE locations ADD COLUMN IF NOT EXISTS surveyed_at TIMESTAMPTZ NULL;
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS surveyed_by BIGINT NULL REFERENCES users(user_id);
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS survey_sample_count INTEGER NULL CHECK (survey_sample_count IS NULL OR survey_sample_count >= 0);
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS survey_duration_seconds INTEGER NULL CHECK (survey_duration_seconds IS NULL OR survey_duration_seconds >= 0);
+-- Survey method and both-session history (a re-survey is a versioned, audited edit).
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS survey_method TEXT NULL CHECK (survey_method IS NULL OR length(btrim(survey_method)) BETWEEN 1 AND 120);
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS survey_sessions JSONB NULL;

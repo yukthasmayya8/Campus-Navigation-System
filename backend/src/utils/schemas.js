@@ -21,6 +21,13 @@ const pointSchema = z.object({
 const L = config.limits;
 const waypointIds = z.array(id).max(L.maxWaypoints)
   .refine((a) => new Set(a).size === a.length, 'A location can appear only once as a waypoint');
+const surveyMethod = z.string().trim().min(1).max(120).nullable().optional();
+const surveySessions = z.array(z.object({
+  latitude: lat, longitude: lng,
+  accuracy: z.number().finite().min(0).max(100000),
+  samples: z.number().int().min(0).max(100000),
+  at: z.string().datetime({ offset: true }),
+})).max(20).nullable().optional();
 
 const locationCreate = z.object({
   name, description: z.string().trim().max(4000).default(''),
@@ -30,6 +37,7 @@ const locationCreate = z.object({
   surveyedAt: z.string().datetime({ offset: true }).nullable().optional(),
   surveySampleCount: z.number().int().min(0).max(100000).nullable().optional(),
   surveyDurationSeconds: z.number().int().min(0).max(100000).nullable().optional(),
+  surveyMethod, surveySessions,
 }).strict();
 
 const locationUpdate = z.object({
@@ -41,6 +49,7 @@ const locationUpdate = z.object({
   surveyedAt: z.string().datetime({ offset: true }).nullable().optional(),
   surveySampleCount: z.number().int().min(0).max(100000).nullable().optional(),
   surveyDurationSeconds: z.number().int().min(0).max(100000).nullable().optional(),
+  surveyMethod, surveySessions,
 }).strict().refine((o) => Object.keys(o).some((k) => !['expectedVersion', 'confirmNearby'].includes(k)), 'Nothing to update');
 
 const locationSuggestionCreate = z.object({

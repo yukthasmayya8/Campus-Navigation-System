@@ -10,14 +10,18 @@ const toLocation = (r) => ({
   status: r.status, versionNumber: r.version_number, createdAt: r.created_at, updatedAt: r.updated_at,
   surveyAccuracy: r.survey_accuracy, surveyedAt: r.surveyed_at, surveyedBy: r.surveyed_by,
   surveySampleCount: r.survey_sample_count, surveyDurationSeconds: r.survey_duration_seconds,
+  surveyMethod: r.survey_method, surveySessions: r.survey_sessions,
+  // Spec-friendly aliases: values come from the same stored columns.
+  surveyedAccuracyM: r.survey_accuracy, sampleCount: r.survey_sample_count,
 });
 const snapshotOf = (r) => ({
   locationId: r.location_id, name: r.name, description: r.description,
   latitude: r.latitude, longitude: r.longitude, imageUrl: r.image_url, status: r.status,
   surveyAccuracy: r.survey_accuracy, surveyedAt: r.surveyed_at, surveyedBy: r.surveyed_by,
   surveySampleCount: r.survey_sample_count, surveyDurationSeconds: r.survey_duration_seconds,
+  surveyMethod: r.survey_method, surveySessions: r.survey_sessions,
 });
-const COLS = 'location_id, name, description, latitude, longitude, image_url, status, version_number, created_at, updated_at, survey_accuracy, surveyed_at, surveyed_by, survey_sample_count, survey_duration_seconds';
+const COLS = 'location_id, name, description, latitude, longitude, image_url, status, version_number, created_at, updated_at, survey_accuracy, surveyed_at, surveyed_by, survey_sample_count, survey_duration_seconds, survey_method, survey_sessions';
 
 /* ---------- public ---------- */
 async function listActive() {
@@ -86,14 +90,16 @@ async function create(user, data) {
   return withTransaction(async (c) => {
     await assertNoNearby(c, data.latitude, data.longitude, data.confirmNearby, null);
     const surveyTouched = data.surveyAccuracy != null || data.surveyedAt != null
-      || data.surveySampleCount != null || data.surveyDurationSeconds != null;
+      || data.surveySampleCount != null || data.surveyDurationSeconds != null || data.surveyMethod != null;
     const { rows } = await c.query(
       `INSERT INTO locations (name, description, latitude, longitude, image_url,
-              survey_accuracy, surveyed_at, surveyed_by, survey_sample_count, survey_duration_seconds)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING ${COLS}`,
+              survey_accuracy, surveyed_at, surveyed_by, survey_sample_count, survey_duration_seconds,
+              survey_method, survey_sessions)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${COLS}`,
       [data.name, data.description || '', data.latitude, data.longitude, data.imageUrl ?? null,
         data.surveyAccuracy ?? null, data.surveyedAt ?? null, surveyTouched ? user.id : null,
-        data.surveySampleCount ?? null, data.surveyDurationSeconds ?? null]);
+        data.surveySampleCount ?? null, data.surveyDurationSeconds ?? null,
+        data.surveyMethod ?? null, data.surveySessions ? JSON.stringify(data.surveySessions) : null]);
     const row = rows[0]; const snap = snapshotOf(row);
     await writeLocationVersion(c, snap, row.version_number, user.id, 'Location registered');
     await writeAudit(c, { userId: user.id, action: 'location.create', entityType: 'location', entityId: row.location_id, next: snap });
@@ -113,11 +119,13 @@ async function applyChange(c, user, before, newValues, action, description) {
   const { rows } = await c.query(
     `UPDATE locations SET name=$2, description=$3, latitude=$4, longitude=$5, image_url=$6, status=$7,
             survey_accuracy=$8, surveyed_at=$9, surveyed_by=$10, survey_sample_count=$11, survey_duration_seconds=$12,
+            survey_method=$13, survey_sessions=$14,
             version_number = version_number + 1, updated_at = now()
       WHERE location_id=$1 RETURNING ${COLS}`,
     [before.location_id, newValues.name, newValues.description, newValues.latitude, newValues.longitude, newValues.imageUrl, newValues.status,
       newValues.surveyAccuracy ?? null, newValues.surveyedAt ?? null, newValues.surveyedBy ?? null,
-      newValues.surveySampleCount ?? null, newValues.surveyDurationSeconds ?? null]);
+      newValues.surveySampleCount ?? null, newValues.surveyDurationSeconds ?? null,
+      newValues.surveyMethod ?? null, newValues.surveySessions ? JSON.stringify(newValues.surveySessions) : null]);
   const after = rows[0]; const snap = snapshotOf(after);
   await writeLocationVersion(c, snap, after.version_number, user.id, description);
   await writeAudit(c, { userId: user.id, action, entityType: 'location', entityId: after.location_id, previous: snapshotOf(before), next: snap });
@@ -127,13 +135,15 @@ async function applyChange(c, user, before, newValues, action, description) {
 const surveyColumns = (before) => ({
   surveyAccuracy: before.survey_accuracy, surveyedAt: before.surveyed_at, surveyedBy: before.surveyed_by,
   surveySampleCount: before.survey_sample_count, surveyDurationSeconds: before.survey_duration_seconds,
+  surveyMethod: before.survey_method, surveySessions: before.survey_sessions,
 });
 
 async function update(user, id, data) {
   return withTransaction(async (c) => {
     const before = await lockAndCheck(c, id, data.expectedVersion);
     const surveyTouched = data.surveyAccuracy !== undefined || data.surveyedAt !== undefined
-      || data.surveySampleCount !== undefined || data.surveyDurationSeconds !== undefined;
+      || data.surveySampleCount !== undefined || data.surveyDurationSeconds !== undefined
+      || data.surveyMethod !== undefined || data.surveySessions !== undefined;
     const next = {
       name: data.name ?? before.name, description: data.description ?? before.description,
       latitude: data.latitude ?? before.latitude, longitude: data.longitude ?? before.longitude,
@@ -143,6 +153,8 @@ async function update(user, id, data) {
       surveyedBy: surveyTouched ? user.id : before.surveyed_by,
       surveySampleCount: data.surveySampleCount !== undefined ? data.surveySampleCount : before.survey_sample_count,
       surveyDurationSeconds: data.surveyDurationSeconds !== undefined ? data.surveyDurationSeconds : before.survey_duration_seconds,
+      surveyMethod: data.surveyMethod !== undefined ? data.surveyMethod : before.survey_method,
+      surveySessions: data.surveySessions !== undefined ? data.surveySessions : before.survey_sessions,
     };
     const moved = next.latitude !== before.latitude || next.longitude !== before.longitude;
     if (moved && before.status === 'active') await assertNoNearby(c, next.latitude, next.longitude, data.confirmNearby, id);
@@ -176,6 +188,7 @@ async function restore(user, id, versionNumber, expected) {
       imageUrl: s.imageUrl ?? null, status: s.status,
       surveyAccuracy: s.surveyAccuracy ?? null, surveyedAt: s.surveyedAt ?? null, surveyedBy: s.surveyedBy ?? null,
       surveySampleCount: s.surveySampleCount ?? null, surveyDurationSeconds: s.surveyDurationSeconds ?? null,
+      surveyMethod: s.surveyMethod ?? null, surveySessions: s.surveySessions ?? null,
     };
     return applyChange(c, user, before, next, 'location.restore', `Restored from version ${versionNumber}`);
   });
