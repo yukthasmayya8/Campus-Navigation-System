@@ -6,7 +6,7 @@
 ## 1. Method and honesty rules applied
 
 - No coordinate, route, timing, accuracy, or citation value in this report was invented. Values that could not be measured locally or in the field are written as **NOT RUN**.
-- Automated claims in this report cite the exact local command and result, e.g. `cd backend && node --test test/logic.test.js` → **9/9 PASS**; `cd backend && node --test test/integration.test.js` with `TEST_DATABASE_URL=.../campus_nav_test` and a 32+ character `JWT_SECRET` → **11/11 PASS** (after adding Field Survey persistence and GPS-gap acknowledgement tests); `cd frontend && npm test` → **48/48 PASS**; `cd frontend && npx tsc --noEmit` → clean; `cd frontend && npm run build` → succeeded (~504 kB JS, ~150 kB gzip, chunk-size warning only).
+- Automated claims in this report cite the exact local command and result, e.g. `cd backend && node --test test/logic.test.js` → **9/9 PASS**; `cd backend && node --test test/integration.test.js` with `TEST_DATABASE_URL=.../campus_nav_test` and a 32+ character `JWT_SECRET` → **11/11 PASS** (after adding Field Survey persistence and GPS-gap acknowledgement tests); `cd frontend && npm test` → **68/68 PASS**; `cd frontend && npx tsc --noEmit` → clean; `cd frontend && npm run build` → succeeded (~518 kB JS, ~154 kB gzip, chunk-size warning only).
 - Physical-world claims (GPS accuracy, route following, device behaviour, network latency, live deployment behaviour) are **NOT RUN** and must not be presented as results.
 
 ## 2. Final verification results (2026-12-02)
@@ -65,9 +65,9 @@ The repository now contains a coherent, locally verified (backend and frontend a
 
 DONE / BLOCKED / NEXT
 
-- DONE: this session's hardening pass, all automated suites green, key deliverables written or refreshed.
-- BLOCKED: physical field testing, live deployment verification, final commit of working-tree changes.
-- NEXT: commit changes; execute field testing protocol; probe live URLs; add durable object storage; complete backend accessibility preference.
+- DONE: this session's hardening pass, all automated suites green, key deliverables written or refreshed, and the working tree committed.
+- BLOCKED: physical field testing, live deployment verification.
+- NEXT: execute field testing protocol; probe live URLs; add durable object storage; complete backend accessibility preference.
 
 ---
 
