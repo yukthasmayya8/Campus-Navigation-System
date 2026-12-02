@@ -30,13 +30,14 @@ export class PathTracker {
     progressHysteresisM = GPS_THRESHOLDS.progressHysteresisM,
     maxCandidateDistanceM = GPS_THRESHOLDS.matchCandidateDistanceM,
     destinationEntrance = null,
+    now = () => Date.now(),
   } = {}) {
     this.points = points || [];
     this.segments = asSegments(this.points, segments);
     this.opts = {
       offPathMeters, offPathFixes, offPathClearFixes, offPathClearFactor,
       arrivalMeters, arrivalConfirmFixes, weakAccuracyM, progressHysteresisM,
-      maxCandidateDistanceM, destinationEntrance,
+      maxCandidateDistanceM, destinationEntrance, now,
     };
     this.strikes = 0;
     this.clearStrikes = 0;
@@ -57,7 +58,7 @@ export class PathTracker {
   }
 
   update(fix) {
-    if (!this.filter) this.filter = new PositionFilter();
+    if (!this.filter) this.filter = new PositionFilter({ now: this.opts.now });
     const accepted = this.filter.accept(fix);
     if (!accepted.ok) return { ok: false, reason: accepted.reason };
 

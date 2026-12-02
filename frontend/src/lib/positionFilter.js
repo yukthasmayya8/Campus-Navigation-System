@@ -77,6 +77,7 @@ export class PositionFilter {
     this.stationaryStreak = 0;
     this.lastTime = null;
     this.lastRaw = null;
+    this.lastRawMetric = null;
     this.consensusJump = false;
   }
 
@@ -85,6 +86,7 @@ export class PositionFilter {
     const v = Math.max(1, accuracy * accuracy);
     this.origin = { latitude, longitude };
     this.s = { x: 0, y: 0, vx: 0, vy: 0, px: v, py: v, pvx: 4, pvy: 4, pvv: 1 };
+    this.lastRawMetric = { x: 0, y: 0 };
     this.lastTime = time;
   }
 
@@ -124,9 +126,12 @@ export class PositionFilter {
     s.pvx += dt * s.pvv;
     s.pvy += dt * s.pvv;
 
-    const rawDelta = Math.hypot(m.x - s.x, m.y - s.y);
+    // Physical plausibility is judged from consecutive RAW fixes. Comparing to
+    // the smoothed state would turn normal filter lag into a false "jump".
+    const rawDelta = Math.hypot(m.x - this.lastRawMetric.x, m.y - this.lastRawMetric.y);
     const impliedSpeed = rawDelta / dt;
-    if (impliedSpeed > this.maxSpeed) {
+    // Small tolerance absorbs metric-projection rounding at the walking limit.
+    if (impliedSpeed > this.maxSpeed * 1.1) {
       const tol = Math.max(this.jumpToleranceM, accuracy * 2);
       if (this.pendingJump && Math.hypot(m.x - this.pendingJump.x, m.y - this.pendingJump.y) <= tol) {
         this.pendingJump.count += 1;
@@ -138,6 +143,7 @@ export class PositionFilter {
         return { ok: false, reason: 'jump', speed: impliedSpeed };
       }
       // Consensus reached: treat it as a genuine relocation, not walking noise.
+      this.lastRawMetric = m;
       s.x = m.x;
       s.y = m.y;
       s.vx = 0; s.vy = 0;
@@ -150,6 +156,7 @@ export class PositionFilter {
       return this.result({ latitude: lat, longitude: lng }, accuracy, 0, impliedSpeed);
     }
     this.pendingJump = null;
+    this.lastRawMetric = m;
 
     // Kalman update; measurement variance comes from the browser's own accuracy.
     const variance = Math.max(1, accuracy * accuracy);
