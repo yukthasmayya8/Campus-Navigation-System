@@ -10,6 +10,7 @@ const locations = require('../services/locations');
 const routes = require('../services/routes');
 const suggestions = require('../services/locationSuggestions');
 const users = require('../services/users');
+const { buildWalkingGraphFromPublished } = require('../services/routes');
 const { saveImage } = require('../services/storage');
 
 const { z, id } = S;
@@ -142,6 +143,19 @@ router.patch('/users/:id', requireSuperAdmin, asyncHandler(async (req, res) => {
   const b = z.object({ name: S.name.max(120).optional(), role: z.enum(['admin', 'super_admin']).optional(),
     accountStatus: z.enum(['active', 'inactive']).optional() }).strict().refine((o) => Object.keys(o).length, 'Nothing to update').parse(req.body);
   res.json(await users.update(req.user, id.parse(req.params.id), b));
+}));
+
+/* ===== Walking Graph ===== */
+router.get('/walking-graph', requireAdmin, asyncHandler(async (req, res) => {
+  const graph = await buildWalkingGraphFromPublished();
+  res.json({ nodes: graph.nodes, edges: graph.edges, nodeCount: graph.nodes.length, edgeCount: graph.edges.length });
+}));
+
+router.get('/walking-route', requireAdmin, asyncHandler(async (req, res) => {
+  const { from, to } = z.object({ from: z.string(), to: z.string() }).parse(req.query);
+  const result = await routes.calculateGraphRoute(from, to);
+  if (!result) return res.json({ error: 'No connected walking path found between these locations.' });
+  res.json(result);
 }));
 
 module.exports = router;

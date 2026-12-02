@@ -2,6 +2,7 @@ const config = require('../config');
 const { query, withTransaction } = require('../db');
 const { badRequest, notFound, conflict, versionConflict } = require('../utils/errors');
 const { reverseRoute, compareRoutes, diffSnapshots } = require('../utils/geo');
+const { buildWalkingGraph, dijkstra } = require('../services/walkingGraph');
 const { writeAudit, writeRouteVersion } = require('./audit');
 
 const RCOLS = `route_id, source_location_id, destination_location_id, route_name, directionality,
@@ -314,4 +315,122 @@ async function compare(id, a, b) {
   return { from: a, to: b, changes: diffSnapshots(va.snapshot, vb.snapshot) };
 }
 
-module.exports = { publishedForOffline, alternatives, listAdmin, getAdmin, createDraft, appendPoints, update, changeStatus, discardDraft, restore, history, getVersion, compare };
+/**
+ * Build a walking graph from all published routes.
+ * Used by the frontend and by graph-based route calculation.
+ */
+async function buildWalkingGraphFromPublished() {
+  const { rows } = await query(
+    `SELECT ${RCOLS.split(',').map((c) => 'r.' + c.trim()).join(', ')},
+       (SELECT ST_Length(ST_MakeLine(p.geom::geometry ORDER BY p.sequence_number)::geography) FROM route_points p WHERE p.route_id = r.route_id) AS distance_m
+      FROM routes r
+      JOIN locations s ON s.location_id = r.source_location_id
+      JOIN locations d ON d.location_id = r.destination_location_id
+     WHERE r.status='active' AND s.status='active' AND d.status='active' ORDER BY r.route_id`
+  );
+  const published = await hydrate({ query }, rows);
+  const routesForGraph = published.map((r) => ({
+    routeId: r.routeId,
+    directionality: r.directionality,
+    points: r.points,
+  }));
+  return buildWalkingGraph(routesForGraph);
+}
+
+/**
+ * Calculate a route from source to destination using the walking graph.
+ * Returns the full path geometry and metadata, or null when no connected path exists.
+ */
+async function calculateGraphRoute(fromId, toId) {
+  const graph = await buildWalkingGraphFromPublished();
+  if (!graph || graph.nodes.length === 0 || graph.edges.length === 0) return null;
+
+  // Find the node indices for the source and destination locations
+  // We need to find which graph nodes are closest to the location coordinates
+  const { rows: locRows } = await query(
+    `SELECT location_id, name, latitude, longitude, geom FROM locations WHERE location_id = ANY($1::bigint[])`,
+    [fromId, toId]
+  );
+  const locationMap = {};
+  for (const loc of locRows) {
+    locationMap[loc.location_id] = {
+      id: loc.location_id,
+      name: loc.name,
+      lat: loc.latitude,
+      lng: loc.longitude,
+    };
+  }
+
+  // For each location, find the nearest graph node
+  const locationToNode = {};
+  for (const [locId, loc] of Object.entries(locationMap)) {
+    let bestNode = null;
+    let bestDist = Infinity;
+    for (const node of graph.nodes) {
+      const d = haversine({ lat: node.lat, lng: node.lng }, { lat: loc.lat, lng: loc.lng });
+      if (d < bestDist) {
+        bestDist = d;
+        bestNode = node.id;
+      }
+    }
+    locationToNode[locId] = { node: bestNode, distance: bestDist, loc };
+  }
+
+  // Check that both locations have connected graph nodes
+  if (!locationToNode[fromId] || !locationToNode[toId]) return null;
+  if (locationToNode[fromId].node === null || locationToNode[toId].node === null) return null;
+
+  const sourceNode = locationToNode[fromId].node;
+  const destNode = locationToNode[toId].node;
+
+  if (sourceNode === destNode) {
+    return { nodes: [sourceNode], edges: [], distance: 0, geometry: [], note: 'Source and destination are at the same node.' };
+  }
+
+  // Run Dijkstra
+  const result = dijkstra(graph.nodes, graph.edges, sourceNode, destNode);
+  if (!result) return null;
+
+  // Enhance result with location names and format
+  const pathGeometry = result.geometry.length > 0 ? result.geometry : null;
+
+  return {
+    nodes: result.nodes,
+    edges: result.edges,
+    distance: result.distance,
+    geometry: pathGeometry,
+    sourceLocationId: fromId,
+    destinationLocationId: toId,
+    sourceName: locationMap[fromId] ? locationMap[fromId].name : '',
+    destName: locationMap[toId] ? locationMap[toId].name : '',
+    routeNote: result.note || '',
+  };
+}
+
+/**
+ * Get eligible recorded routes between two locations (existing functionality)
+ * plus graph-computed alternatives.
+ */
+async function getEligibleRoutes(fromId, toId) {
+  if (fromId === toId) throw badRequest('Start and destination must be different');
+
+  // First, try existing recorded routes
+  const existing = await alternatives(fromId, toId);
+
+  // Then, try graph-based route
+  const graphRoute = await calculateGraphRoute(fromId, toId);
+
+  // Combine: existing routes take priority, graph route as fallback
+  if (existing.length > 0) {
+    return { items: existing, graphRoute };
+  }
+
+  // No existing routes, return graph route if available
+  if (graphRoute) {
+    return { items: [], graphRoute, message: 'No explicitly recorded route, but a path exists via the walking network.' };
+  }
+
+  return { items: [], message: 'No verified route is currently available between these locations.' };
+}
+
+module.exports = { publishedForOffline, alternatives, listAdmin, getAdmin, createDraft, appendPoints, update, changeStatus, discardDraft, restore, history, getVersion, compare, buildWalkingGraphFromPublished, calculateGraphRoute, getEligibleRoutes };

@@ -86,15 +86,28 @@ export async function searchLocations(q, limit = 8) {
 export const getLocation = (id) => api(`/locations/${id}`);
 
 export async function getRoutes(from, to) {
-  try { return await api(`/routes${qs({ from, to })}`); }
+  try { const data = await api(`/routes${qs({ from, to })}`); return data; }
   catch (e) {
     if (!isNetwork(e)) throw e;
     const { readCache } = await offlineHelpers();
-    const { alternativesFrom } = await import('./lib/routeLogic.js');
+    const { alternativesFrom, buildGraphFromRoutes, dijkstra, pathGeometryFromResult } = await import('./lib/routeLogic.js');
     const c = await readCache().catch(() => null);
     if (!c || !c.routes.length) throw new ApiError(0, 'NETWORK', 'You are offline and no routes are saved on this device yet. Open the app once with internet to enable offline use.');
-    const items = alternativesFrom(c.routes, Number(from), Number(to));
-    return { items, offline: true, message: items.length ? undefined : 'No verified route is currently available between these locations (offline data).' };
+    // Try recorded routes first
+    const recorded = alternativesFrom(c.routes, Number(from), Number(to));
+    if (recorded.length > 0) return { items: recorded, offline: true, message: undefined };
+    // Fall back to graph-based routing from the offline cache
+    const graph = buildGraphFromRoutes(c.routes);
+    if (graph && graph.nodes && graph.edges && graph.nodes.length > 0 && graph.edges.length > 0) {
+      const result = dijkstra(graph, Number(from), Number(to));
+      if (result) {
+        const points = pathGeometryFromResult(graph, result);
+        if (points.length >= 2) {
+          return { items: [{ routeId: `graph-${Date.now()}`, routeName: 'Walking network path', points, segments: [points], waypoints: [], distanceMeters: result.distance, reversed: false, directionality: 'bidirectional', sourceLabel: 'Verified walking network' }], offline: true, message: 'Route via walking network (offline).' };
+        }
+      }
+    }
+    throw new ApiError(0, 'NETWORK', 'No verified route is currently available between these locations (offline data).');
   }
 }
 

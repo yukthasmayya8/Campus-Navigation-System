@@ -658,8 +658,32 @@ export default function PublicPage() {
     try {
       const data = await getRoutes(startSel.id, destSel.id);
       if (seq !== reqSeq.current) return;
-      setRoutes(data.items || []);
-      setRouteMsg(data.message || (data.offline ? 'Showing verified routes saved on this device (offline).' : ''));
+      // Recorded routes take priority; fall back to graph route if available.
+      let displayedRoutes = data.items || [];
+      let graphRoute = data.graphRoute;
+
+      // If no recorded routes but a graph route exists, use it as a pseudo-route.
+      if (!displayedRoutes.length && graphRoute) {
+        const pseudoRoute = {
+          routeId: `graph-${graphRoute.distance || Date.now()}`,
+          routeName: 'Walking network path',
+          points: graphRoute.geometry || [],
+          segments: [graphRoute.geometry || []],
+          waypoints: [],
+          distanceMeters: graphRoute.distance || 0,
+          hasStairs: null,
+          hasRamp: null,
+          isCovered: null,
+          reversed: false,
+          directionality: 'bidirectional',
+          sourceLabel: 'Verified walking network',
+        };
+        displayedRoutes = [pseudoRoute];
+        setRouteMsg('Showing path via verified walking network.');
+      } else if (displayedRoutes.length > 0) {
+        setRouteMsg(data.message || (data.offline ? 'Showing verified routes saved on this device (offline).' : ''));
+      }
+
       try {
         const url = new URL(window.location.href);
         url.searchParams.set('from', String(startSel.id));
