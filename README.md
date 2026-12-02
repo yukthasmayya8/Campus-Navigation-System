@@ -62,6 +62,8 @@ The system does not infer paths from roads or building coordinates. Approved rou
 - Step, ramp, covered-path, and waypoint metadata
 - Live position tracking and off-path alerts
 - Recorded-route navigation with arrival detection and user-confirmed alternatives
+- Field Survey Mode metadata capture for administrators (median sampling)
+- Shareable route deep links (`?from=<id>&to=<id>`), compass heading, spoken English/Kannada guidance, accessibility-first stairs filter, "Recorded" trust labels
 - IndexedDB and service-worker offline support
 
 ### Administrators
@@ -71,12 +73,14 @@ The system does not infer paths from roads or building coordinates. Approved rou
 - Force-password-change support
 - Location creation, editing, activation, and deactivation
 - GPS route recording and batch point uploads
-- Route publishing and lifecycle management
+- Route publishing and lifecycle management (including GPS-gap acknowledgement)
 - Review, edit, approve, and reject missing-place suggestions
 - Location and route version history
 - Super Admin restoration and account management
 - Audit-log review
 - Admin-only GPS diagnostics with a copyable troubleshooting snapshot
+- Field Survey Mode: collect a 30–60 s median GPS sample (15 m accuracy ceiling, median across accepted fixes) and persist survey metadata with the location
+- Admin analytics: operational count cards only (no usage/failure event pipeline yet)
 
 ## How features work
 
@@ -179,6 +183,8 @@ Administrators record real walking paths with `navigator.geolocation.watchPositi
 
 Before publication, the route preview exposes its GPS gaps and waypoints. Publishing requires at least two points and an acknowledgement when the route contains GPS gaps.
 
+The backend enforces both rules: it requires at least two recorded points, and it computes consecutive-point time gaps inside the publish transaction (threshold `GPS_GAP_AFTER_MS`, default 15 seconds). If gaps exist and the request does not send `acknowledgeGaps: true`, publication is rejected with `409 GPS_GAPS_UNACKNOWLEDGED`; the admin UI warns before publishing and sends the acknowledgement. A gap is never joined across, and never counted as walkable distance.
+
 ### Administration
 
 The admin console supports:
@@ -192,6 +198,8 @@ The admin console supports:
 - Version comparison and Super Admin restoration
 - Admin account management
 - Audit-log review
+- Field Survey Mode (median GPS sampling with accuracy/sample/duration metadata)
+- GPS diagnostics and building capture helpers
 
 All mutating routes require authentication and role checks. Route and location updates use optimistic version locking.
 
@@ -550,12 +558,14 @@ cd backend
 npm test
 ```
 
-Backend integration tests require a separate test database:
+Backend logic tests: **9/9 PASS**. Backend integration tests require a separate test database:
 
 ```bash
 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/campus_nav_test
 JWT_SECRET=a-very-long-test-secret-at-least-32-characters
 ```
+
+Current integration run: **11/11 PASS** (auth, locations, survey metadata persistence, GPS-gap acknowledgement, route lifecycle, optimistic locking, restore authorization).
 
 Do not point integration tests at a production database. The suite creates and removes test records.
 
@@ -631,6 +641,15 @@ In production the frontend uses the same-origin `/api` proxy defined in `netlify
 - [`DEPLOYMENT.md`](DEPLOYMENT.md) - deployment operations
 - [`docs/api-contracts.yaml`](docs/api-contracts.yaml) - OpenAPI contract
 - [`docs/demo-and-testing.md`](docs/demo-and-testing.md) - testing and demonstration guide
+- [`docs/architecture.md`](docs/ARCHITECTURE.md) - architecture diagram and component/flow map
+- [`docs/GAP_REPORT.md`](docs/GAP_REPORT.md) - Phase A repository gap report
+- [`docs/FINAL_TRUTH_REPORT.md`](docs/FINAL_TRUTH_REPORT.md) - final consolidated truth report
+- [`docs/RESEARCH_COMPARISON.md`](docs/RESEARCH_COMPARISON.md) - research comparison and novelty statement
+- [`docs/JUDGE_QA.md`](docs/JUDGE_QA.md) - critical examination and viva answers
+- [`docs/FIELD_TESTING.md`](docs/FIELD_TESTING.md) - Phase H on-campus field testing checklist
+- [`docs/SURVEY_TEMPLATE.csv`](docs/SURVEY_TEMPLATE.csv) - field survey CSV template (TEMPLATE ONLY)
+- [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) - five-minute demo script
+- [`docs/DEPLOYMENT_RUNBOOK.md`](docs/DEPLOYMENT_RUNBOOK.md) - deployment runbook
 - [`research_implementation_mapping.md`](research_implementation_mapping.md) - requirements-to-implementation mapping
 
 ## Project team
@@ -659,6 +678,9 @@ This repository is private and is intended for the SMVITM campus navigation proj
 - **GPS-first building capture:** admins wait for an acceptable fresh fix, review coordinates/accuracy/timestamp, retry if needed, and may fall back to explicit manual/map entry.
 - **Landmark marking during recording:** admins can create new landmarks at their current GPS position while recording a route.
 - **Route editing:** admins can edit route metadata (name, directionality, stairs/ramp/covered, notes) after recording.
+- **GPS-gap acknowledgement:** publishing a route containing GPS gaps longer than the configured threshold requires an explicit `acknowledgeGaps` acknowledgement; otherwise the backend rejects with `409 GPS_GAPS_UNACKNOWLEDGED`.
+- **Field Survey Mode:** administrators collect a median GPS position over 30–60 s (rejecting fixes worse than 15 m, requiring a minimum accepted sample count) and persist survey accuracy, timestamp, surveyor, sample count, and duration with the location.
+- **Novelty hardening:** shareable route deep links (`?from=&to=`), compass heading UI, spoken English/Kannada guidance, accessibility-first stairs filter, and "Recorded" trust labels.
 - **PWA/offline:** service worker caches shell + assets + viewed tiles; IndexedDB caches locations/routes; offline banner and fallback.
 - **Same-origin API proxy:** Netlify/Vercel proxy `/api` and `/uploads` to Render for reliable cookie auth.
 - **CI:** GitHub Actions runs with a PostGIS service container; backend tests are hermetic on an isolated database.

@@ -1,8 +1,9 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert';
 import {
   captureBestPosition, validateCapture, selectBestFix, formatFixCoordinates,
   validateCoordinateInput, secureContextAllowed, GpsCaptureError, CAPTURE_LIMITS,
+  median, computeSurveyResult, SURVEY_LIMITS,
 } from '../src/lib/geolocation.js';
 
 const position = (lat, lng, accuracy, timestamp = Date.now()) => ({
@@ -100,4 +101,40 @@ test('secure context check is explicit rather than relying on enableHighAccuracy
   assert.strictEqual(secureContextAllowed({ isSecureContext: true, location: {} }), true);
   assert.strictEqual(secureContextAllowed({ isSecureContext: false, location: { hostname: 'example.com' } }), false);
   assert.strictEqual(secureContextAllowed({ isSecureContext: false, location: { hostname: 'localhost' } }), true);
+});
+
+test('median returns the middle value and averages the two middle values', () => {
+  assert.strictEqual(median([3, 1, 2]), 2);
+  assert.strictEqual(median([4, 1, 3, 2]), 2.5);
+  assert.strictEqual(median([]), null);
+  assert.strictEqual(median([NaN, 5, Infinity]), 5);
+});
+
+test('field survey rejects readings worse than 15 m and returns the median coordinate', () => {
+  const samples = [
+    { latitude: 13.0000000, longitude: 74.0000000, accuracy: 8 },
+    { latitude: 13.0000100, longitude: 74.0000100, accuracy: 10 },
+    { latitude: 13.0000200, longitude: 74.0000200, accuracy: 12 },
+    { latitude: 13.1000000, longitude: 74.1000000, accuracy: 40 }, // rejected
+  ];
+  const result = computeSurveyResult(samples, 30);
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.sampleCount, 3);
+  assert.ok(Math.abs(result.latitude - 13.00001) < 1e-9);
+  assert.ok(Math.abs(result.longitude - 74.00001) < 1e-9);
+  assert.strictEqual(result.accuracy, 10);
+  assert.strictEqual(result.durationSeconds, 30);
+});
+
+test('field survey reports insufficient samples instead of inventing a coordinate', () => {
+  const result = computeSurveyResult([{ latitude: 13, longitude: 74, accuracy: 9 }], 30);
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.reason, 'insufficient_samples');
+  assert.strictEqual(result.latitude, undefined);
+});
+
+test('survey limits keep the documented 15 m accuracy ceiling', () => {
+  assert.strictEqual(SURVEY_LIMITS.maxAccuracyM, 15);
+  assert.strictEqual(SURVEY_LIMITS.durationMs, 30000);
+  assert.strictEqual(SURVEY_LIMITS.maxDurationMs, 60000);
 });

@@ -410,6 +410,12 @@ button.block { width: 100%; }
 .arrived-sub { font-size: 13.5px; color: hsl(145, 50%, 34%); }
 @keyframes bounce { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
 
+.compass-rose {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--surface);
+  font-size: 11px; color: var(--brand); transition: transform 0.2s linear;
+}
 .gps-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .gps-dot.good { background: var(--success); animation: pulse-green 2s infinite; }
 .gps-dot.poor { background: var(--warn); animation: pulse-amber 1.4s infinite; }

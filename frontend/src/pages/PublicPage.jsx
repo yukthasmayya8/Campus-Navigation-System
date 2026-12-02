@@ -13,7 +13,9 @@ import { resolveBuilding, trackBuilding, navigationSource, formatBuildingStatus 
 import { captureBestPosition, normalisePosition, secureContextAllowed, gpsConfidence, formatFixCoordinates, validateCoordinateInput } from '../lib/geolocation.js';
 import { useLocationCapture } from '../hooks/useLocationCapture.js';
 import { useWakeLock } from '../hooks/useWakeLock.js';
+import { useCompass } from '../hooks/useCompass.js';
 import { backgroundHint, wakeLockHint } from '../lib/platform.js';
+import { speakPhrase, stopSpeech, readVoicePreference, writeVoicePreference, speechSupported } from '../lib/speech.js';
 import RouteFacts from '../components/RouteFacts.jsx';
 
 const ARRIVAL_M = 15;
@@ -59,6 +61,8 @@ export default function PublicPage() {
   const [routes, setRoutes] = useState(null);
   const [routeMsg, setRouteMsg] = useState('');
   const [routeSort, setRouteSort] = useState('recommended');
+  const [avoidStairs, setAvoidStairs] = useState(false);
+  const [voicePref, setVoicePref] = useState(readVoicePreference);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState(null);
   const [navigating, setNavigating] = useState(false);
@@ -112,6 +116,29 @@ export default function PublicPage() {
   selectedRef.current = selected;
   graphRef.current = graph;
   const wake = useWakeLock(navigating);
+  const compass = useCompass(navigating);
+  const shareInitRef = useRef(false);
+  const spokenRef = useRef({ arrived: false, offPath: false });
+
+  // Persist the spoken-guidance preference and stop speech when it is disabled.
+  useEffect(() => {
+    writeVoicePreference(voicePref);
+    if (!voicePref.enabled) stopSpeech();
+  }, [voicePref]);
+
+  // Speak only short, factual navigation events. Never invent turn instructions.
+  useEffect(() => {
+    if (!navigating || !voicePref.enabled) return;
+    if (navInfo?.arrived && !spokenRef.current.arrived) {
+      spokenRef.current.arrived = true;
+      speakPhrase('arrived', voicePref.lang);
+    }
+    if (navInfo?.offPath && !spokenRef.current.offPath) {
+      spokenRef.current.offPath = true;
+      speakPhrase('offPath', voicePref.lang);
+    }
+    if (!navInfo?.offPath) spokenRef.current.offPath = false;
+  }, [navInfo, navigating, voicePref]);
 
   useEffect(() => {
     me().then((data) => {
@@ -134,6 +161,27 @@ export default function PublicPage() {
       else localStorage.removeItem('campus-nav-last-dest');
     } catch { /* ignore */ }
   }, [destSel]);
+  // Shareable link support: ?from=<id>&to=<id> opens a route plan directly.
+  const applyShareParams = useCallback((locs) => {
+    if (shareInitRef.current) return;
+    shareInitRef.current = true;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const from = params.get('from');
+      const to = params.get('to');
+      if (!from && !to) return;
+      const find = (idValue) => locs.find((l) => String(l.locationId) === String(idValue));
+      const startLoc = from ? find(from) : null;
+      const destLoc2 = to ? find(to) : null;
+      if (startLoc) setStartSel(itemFor(startLoc));
+      if (destLoc2) {
+        setDestSel(itemFor(destLoc2));
+        setLanded(true);
+        setSheet('half');
+      }
+    } catch { /* ignore malformed URLs */ }
+  }, []);
+
   const loadLocations = useCallback(() => {
     setLoadError('');
     getLocations().then((locs) => {
@@ -151,6 +199,7 @@ export default function PublicPage() {
           if (l) setDestSel((cur) => cur || itemFor(l));
         }
       } catch { /* ignore */ }
+      applyShareParams(locs || []);
     }).catch(async (e) => {
       // Fallback: use cached/offline snapshot locations if the API is unreachable.
       try {
@@ -158,6 +207,7 @@ export default function PublicPage() {
         if (snap?.locations?.length) {
           setLocations(snap.locations);
           setLoadError('');
+          applyShareParams(snap.locations);
           return;
         }
       } catch { /* ignore */ }
@@ -356,6 +406,8 @@ export default function PublicPage() {
     setNavInfo(null);
     setFilteredGps(null);
     setReroute(null);
+    spokenRef.current = { arrived: false, offPath: false };
+    if (voicePref.enabled) speakPhrase('start', voicePref.lang);
     rerouteCooldown.current = 0;
     setNavigating(true);
     navigatingRef.current = true;
@@ -368,6 +420,7 @@ export default function PublicPage() {
   function stopNav() {
     stopWatch();
     wake.release();
+    stopSpeech();
     tracker.current = null;
     navigatingRef.current = false;
     setNavigating(false);
@@ -509,6 +562,12 @@ export default function PublicPage() {
       if (seq !== reqSeq.current) return;
       setRoutes(data.items || []);
       setRouteMsg(data.message || (data.offline ? 'Showing verified routes saved on this device (offline).' : ''));
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('from', String(startSel.id));
+        url.searchParams.set('to', String(destSel.id));
+        window.history.replaceState({}, '', url);
+      } catch { /* ignore */ }
     } catch (e) {
       if (seq === reqSeq.current) setRouteMsg(e.message);
     } finally {
@@ -522,6 +581,24 @@ export default function PublicPage() {
     setRouteSourceLabel(sourceLabel || r.sourceLabel || startSel?.label || '');
     setNotice('');
     setSheet('half');
+  }
+
+  async function copyShareLink() {
+    if (!startSel || !destSel) return;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('from', String(startSel.id));
+      url.searchParams.set('to', String(destSel.id));
+      window.history.replaceState({}, '', url);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url.toString());
+        setNotice('Shareable link copied. Anyone can open this route plan (public, no login).');
+      } else {
+        setNotice(`Share this link: ${url.toString()}`);
+      }
+    } catch {
+      setNotice('Could not copy the link automatically. Copy the address bar URL instead.');
+    }
   }
 
   function chooseDestination(loc) {
@@ -563,6 +640,10 @@ export default function PublicPage() {
       ? (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity) || a.routeId - b.routeId
       : 0
   ));
+  // Accessibility-first filter: only remove routes explicitly recorded as having
+  // stairs. NULL means "not verified" and is never treated as "no stairs".
+  const visibleRoutes = avoidStairs ? sortedRoutes.filter((r) => r.hasStairs !== true) : sortedRoutes;
+  const stairsFilteredCount = sortedRoutes.length - visibleRoutes.length;
   const categories = ['All', ...Array.from(new Set(locations.map(inferCategory))).sort()];
   const visible = locations.filter((l) => category === 'All' || inferCategory(l) === category);
   const detailsOpen = detailsId != null;
@@ -764,19 +845,32 @@ export default function PublicPage() {
             <div className="section-title" style={{ marginBottom: 8 }}>
               {routes.length} verified route{routes.length === 1 ? '' : 's'}
             </div>
-            {routes.length > 1 && (
-              <div className="sort-row">
-                <button type="button" className={routeSort === 'recommended' ? 'secondary' : ''} onClick={() => setRouteSort('recommended')}>Recommended</button>
-                <button type="button" className={routeSort === 'shortest' ? 'secondary' : ''} onClick={() => setRouteSort('shortest')}>Shortest distance</button>
+            <div className="sort-row" style={{ flexWrap: 'wrap' }}>
+              {routes.length > 1 && (
+                <>
+                  <button type="button" className={routeSort === 'recommended' ? 'secondary' : ''} onClick={() => setRouteSort('recommended')}>Recommended</button>
+                  <button type="button" className={routeSort === 'shortest' ? 'secondary' : ''} onClick={() => setRouteSort('shortest')}>Shortest distance</button>
+                </>
+              )}
+              <button type="button" onClick={copyShareLink}>🔗 Share link</button>
+            </div>
+            <label className="checkline" style={{ marginBottom: 8 }}>
+              <input type="checkbox" checked={avoidStairs} onChange={(e) => setAvoidStairs(e.target.checked)} />
+              <span>Accessibility-first: hide routes recorded with stairs</span>
+            </label>
+            {avoidStairs && stairsFilteredCount > 0 && (
+              <div className="alert info" style={{ marginBottom: 8 }}>
+                {stairsFilteredCount} route{stairsFilteredCount === 1 ? '' : 's'} with stairs hidden. Routes marked “not verified” are still shown.
               </div>
             )}
             <p className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-              Published routes only. GPS drift? Pick the correct start building and try again.
+              Published, GPS-recorded routes only. GPS drift? Pick the correct start building and try again.
             </p>
             <div className="route-list">
-              {sortedRoutes.map((r) => (
+              {visibleRoutes.map((r) => (
                 <button key={r.routeId} type="button" className={`route-card${selected?.routeId === r.routeId ? ' selected' : ''}`} onClick={() => chooseRoute(r)}>
                   <div className="route-card-name">
+                    <span className="chip green">Recorded</span>
                     {r.reversed && <span className="chip amber">Reverse</span>}
                     {r.routeName}
                   </div>
@@ -784,6 +878,12 @@ export default function PublicPage() {
                 </button>
               ))}
             </div>
+            {visibleRoutes.length === 0 && (
+              <div className="empty-card">
+                <div className="empty-title">No route without stairs is recorded for this pair.</div>
+                <div className="empty-sub">Turn off the accessibility filter to see all verified routes, or ask an administrator to record an accessible path.</div>
+              </div>
+            )}
             {routes.length === 0 && (
               <div className="empty-card">
                 <div className="empty-icon">🗺️</div>
@@ -875,6 +975,40 @@ export default function PublicPage() {
                      <span><strong>GPS quality</strong></span>
                      <span><span className={`gps-dot ${gpsState === 'high' || gpsState === 'moderate' ? 'good' : 'poor'}`} /> {gpsState === 'high' ? 'High' : gpsState === 'moderate' ? 'Moderate' : gpsState === 'recovering' ? 'Recovering' : 'Low'}</span>
                    </div>
+                   {compass.heading != null ? (
+                     <div className="nav-next" style={{ justifyContent: 'space-between' }}>
+                       <span><strong>Compass</strong></span>
+                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                         <span className="compass-rose" aria-hidden="true">
+                           <span style={{ display: 'inline-block', transform: `rotate(${compass.heading}deg)` }}>▲</span>
+                         </span>
+                         {Math.round(compass.heading)}°
+                       </span>
+                     </div>
+                   ) : compass.supported ? (
+                     <button type="button" className="link" style={{ textAlign: 'left' }} onClick={compass.requestPermission}>
+                       Enable compass heading
+                     </button>
+                   ) : null}
+                   {speechSupported() && (
+                     <div className="nav-next" style={{ justifyContent: 'space-between' }}>
+                       <span><strong>Spoken guidance</strong></span>
+                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                         <select
+                           aria-label="Spoken guidance language"
+                           value={voicePref.lang}
+                           onChange={(e) => setVoicePref((v) => ({ ...v, lang: e.target.value }))}
+                           style={{ width: 'auto', fontSize: 12, padding: '4px 6px' }}
+                         >
+                           <option value="en">English</option>
+                           <option value="kn">ಕನ್ನಡ</option>
+                         </select>
+                         <button type="button" className={voicePref.enabled ? 'secondary' : ''} style={{ width: 'auto', fontSize: 12 }} onClick={() => setVoicePref((v) => ({ ...v, enabled: !v.enabled }))}>
+                           {voicePref.enabled ? '🔊 On' : '🔇 Off'}
+                         </button>
+                       </span>
+                     </div>
+                   )}
                    {rawGps && <div className="nav-next mono" style={{ fontSize: 11 }}>Device GPS: {formatFixLine(rawGps)}</div>}
                   <div className="nav-next mono" style={{ fontSize: 11 }}>GPS state: {gpsState}</div>
                   {filteredGps && <div className="nav-next mono" style={{ fontSize: 11 }}>Route fix: {formatFixLine(filteredGps)}</div>}

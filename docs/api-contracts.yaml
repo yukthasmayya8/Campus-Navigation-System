@@ -8,6 +8,8 @@ info:
     The backend enforces roles on every endpoint; the frontend only mirrors them (e.g. `canRestore`).
     Nullable booleans: `null` = "Not verified" and must never be shown as "No".
     Editable entities carry `versionNumber`; updates must send `expectedVersion` (stale -> 409 VERSION_CONFLICT).
+    Location survey metadata: `surveyAccuracy` (metres, null = not surveyed), `surveyedAt` (ISO date-time, null), `surveySampleCount`, `surveyDurationSeconds`, and server-set `surveyedBy` (userId).
+    Publishing a route requires `expectedVersion`; when the recording contains GPS gaps longer than the configured threshold, `acknowledgeGaps: true` is required or the publish is rejected with `GPS_GAPS_UNACKNOWLEDGED`.
 servers: [{ url: /api }]
 tags: [{ name: Public }, { name: Auth }, { name: Admin-Locations }, { name: Admin-Routes }, { name: Super-Admin }]
 components:
@@ -243,7 +245,7 @@ paths:
       tags: [Admin-Locations]
       security: [{ cookieAuth: [] }]
       summary: Register a location. 409 NEARBY_LOCATION if another active location is within the radius unless confirmNearby=true.
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, latitude, longitude], properties: { name: { type: string }, description: { type: string }, latitude: { type: number }, longitude: { type: number }, imageUrl: { type: string, nullable: true }, confirmNearby: { type: boolean } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, latitude, longitude], properties: { name: { type: string }, description: { type: string }, latitude: { type: number }, longitude: { type: number }, imageUrl: { type: string, nullable: true }, confirmNearby: { type: boolean }, surveyAccuracy: { type: number, nullable: true, minimum: 0 }, surveyedAt: { type: string, format: date-time, nullable: true }, surveySampleCount: { type: integer, nullable: true, minimum: 0 }, surveyDurationSeconds: { type: integer, nullable: true, minimum: 0 } } } } } }
       responses: { '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Location' } } } }, '400': { $ref: '#/components/responses/Error400' }, '409': { $ref: '#/components/responses/Error409' } }
   /admin/locations/nearby:
     get:
@@ -259,7 +261,7 @@ paths:
       tags: [Admin-Locations]
       security: [{ cookieAuth: [] }]
       summary: Edit / correct coordinates / change image (requires expectedVersion)
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [expectedVersion], properties: { expectedVersion: { type: integer }, name: { type: string }, description: { type: string }, latitude: { type: number }, longitude: { type: number }, imageUrl: { type: string, nullable: true }, confirmNearby: { type: boolean } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [expectedVersion], properties: { expectedVersion: { type: integer }, name: { type: string }, description: { type: string }, latitude: { type: number }, longitude: { type: number }, imageUrl: { type: string, nullable: true }, confirmNearby: { type: boolean }, surveyAccuracy: { type: number, nullable: true, minimum: 0 }, surveyedAt: { type: string, format: date-time, nullable: true }, surveySampleCount: { type: integer, nullable: true, minimum: 0 }, surveyDurationSeconds: { type: integer, nullable: true, minimum: 0 } } } } } }
       responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Location' } } } }, '409': { $ref: '#/components/responses/Error409' } }
   /admin/locations/{id}/deactivate:
     post: { tags: [Admin-Locations], security: [{ cookieAuth: [] }], parameters: [{ $ref: '#/components/parameters/Id' }], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ExpectedVersion' } } } }, responses: { '200': { description: OK }, '409': { $ref: '#/components/responses/Error409' } } }

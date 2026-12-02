@@ -90,8 +90,14 @@ router.post('/routes/:id/points', requireAdmin, asyncHandler(async (req, res) =>
 router.put('/routes/:id', requireAdmin, asyncHandler(async (req, res) =>
   res.json(await routes.update(req.user, id.parse(req.params.id), S.routeUpdate.parse(req.body)))));
 for (const kind of ['publish', 'deactivate', 'reactivate']) {
-  router.post(`/routes/:id/${kind}`, requireAdmin, asyncHandler(async (req, res) =>
-    res.json(await routes.changeStatus(req.user, id.parse(req.params.id), S.expected.parse(req.body).expectedVersion, kind))));
+  router.post(`/routes/:id/${kind}`, requireAdmin, asyncHandler(async (req, res) => {
+    const routeId = id.parse(req.params.id);
+    if (kind === 'publish') {
+      const body = S.statusChange.parse(req.body);
+      return res.json(await routes.changeStatus(req.user, routeId, body.expectedVersion, kind, body));
+    }
+    return res.json(await routes.changeStatus(req.user, routeId, S.expected.parse(req.body).expectedVersion, kind));
+  }));
 }
 router.delete('/routes/:id', requireAdmin, asyncHandler(async (req, res) =>
   res.json(await routes.discardDraft(req.user, id.parse(req.params.id))))); // drafts only

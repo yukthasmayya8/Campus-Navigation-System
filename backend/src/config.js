@@ -30,6 +30,7 @@ const config = {
   mailFrom: process.env.MAIL_FROM || 'Campus Navigation <no-reply@localhost>',
   frontendUrl: (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, ''),
   limits: { maxPointsPerRoute: 20000, maxPointsPerBatch: 500, maxWaypoints: 50 },
+  gpsGapAfterMs: num(process.env.GPS_GAP_AFTER_MS, 15000),
 };
 
 /** Fail fast on bad configuration instead of failing on the first request. */

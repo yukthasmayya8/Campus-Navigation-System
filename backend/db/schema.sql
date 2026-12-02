@@ -147,3 +147,10 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 CREATE INDEX IF NOT EXISTS audit_entity_idx ON audit_logs (entity_type, entity_id, timestamp DESC);
 CREATE INDEX IF NOT EXISTS audit_time_idx   ON audit_logs (timestamp DESC);
+
+-- Field survey metadata on locations (idempotent column adds)
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS survey_accuracy DOUBLE PRECISION NULL CHECK (survey_accuracy IS NULL OR survey_accuracy >= 0);
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS surveyed_at TIMESTAMPTZ NULL;
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS surveyed_by BIGINT NULL REFERENCES users(user_id);
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS survey_sample_count INTEGER NULL CHECK (survey_sample_count IS NULL OR survey_sample_count >= 0);
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS survey_duration_seconds INTEGER NULL CHECK (survey_duration_seconds IS NULL OR survey_duration_seconds >= 0);

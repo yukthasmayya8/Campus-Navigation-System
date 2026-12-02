@@ -1,4 +1,4 @@
-const { z } = require('zod');
+﻿const { z } = require('zod');
 const config = require('../config');
 
 const lat = z.number({ invalid_type_error: 'latitude must be a number' }).finite().min(-90).max(90);
@@ -26,6 +26,10 @@ const locationCreate = z.object({
   name, description: z.string().trim().max(4000).default(''),
   latitude: lat, longitude: lng, imageUrl: imageUrl.optional(),
   confirmNearby: z.boolean().optional(), // admin acknowledges the nearby-duplicate warning
+  surveyAccuracy: z.number().finite().min(0).max(100000).nullable().optional(),
+  surveyedAt: z.string().datetime({ offset: true }).nullable().optional(),
+  surveySampleCount: z.number().int().min(0).max(100000).nullable().optional(),
+  surveyDurationSeconds: z.number().int().min(0).max(100000).nullable().optional(),
 }).strict();
 
 const locationUpdate = z.object({
@@ -33,6 +37,10 @@ const locationUpdate = z.object({
   name: name.optional(), description: z.string().trim().max(4000).optional(),
   latitude: lat.optional(), longitude: lng.optional(), imageUrl: imageUrl.optional(),
   confirmNearby: z.boolean().optional(),
+  surveyAccuracy: z.number().finite().min(0).max(100000).nullable().optional(),
+  surveyedAt: z.string().datetime({ offset: true }).nullable().optional(),
+  surveySampleCount: z.number().int().min(0).max(100000).nullable().optional(),
+  surveyDurationSeconds: z.number().int().min(0).max(100000).nullable().optional(),
 }).strict().refine((o) => Object.keys(o).some((k) => !['expectedVersion', 'confirmNearby'].includes(k)), 'Nothing to update');
 
 const locationSuggestionCreate = z.object({
@@ -50,6 +58,10 @@ const locationSuggestionUpdate = z.object({
 }).strict().refine((o) => Object.keys(o).length > 0, 'Nothing to update');
 
 const expected = z.object({ expectedVersion: version }).strict();
+const statusChange = z.object({
+  expectedVersion: version,
+  acknowledgeGaps: z.boolean().optional().default(false),
+}).strict();
 const restore = z.object({ versionNumber: version, expectedVersion: version }).strict();
 
 const routeFields = {
@@ -87,6 +99,6 @@ const password = z.string().min(10, 'Password must be at least 10 characters').m
 const email = z.string().trim().toLowerCase().email().max(254);
 
 module.exports = {
-  z, id, locationCreate, locationUpdate, locationSuggestionCreate, locationSuggestionUpdate, expected, restore, routeCreate, routeUpdate, pointsBatch,
+  z, id, locationCreate, locationUpdate, locationSuggestionCreate, locationSuggestionUpdate, expected, statusChange, restore, routeCreate, routeUpdate, pointsBatch,
   pagination, password, email, name,
 };

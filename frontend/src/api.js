@@ -197,7 +197,7 @@ export const getRoute = (id) => api(`/admin/routes/${id}`);
 export const createDraftRoute = (body) => api('/admin/routes', { method: 'POST', body });
 export const appendRoutePoints = (id, points) => api(`/admin/routes/${id}/points`, { method: 'POST', body: { points } });
 export const updateRoute = (id, body) => api(`/admin/routes/${id}`, { method: 'PUT', body });
-export const publishRoute = (id, expectedVersion) => api(`/admin/routes/${id}/publish`, { method: 'POST', body: { expectedVersion } });
+export const publishRoute = (id, expectedVersion, acknowledgeGaps = false) => api(`/admin/routes/${id}/publish`, { method: 'POST', body: { expectedVersion, acknowledgeGaps } });
 export const deactivateRoute = (id, expectedVersion) => api(`/admin/routes/${id}/deactivate`, { method: 'POST', body: { expectedVersion } });
 export const reactivateRoute = (id, expectedVersion) => api(`/admin/routes/${id}/reactivate`, { method: 'POST', body: { expectedVersion } });
 export const discardRoute = (id) => api(`/admin/routes/${id}`, { method: 'DELETE' });

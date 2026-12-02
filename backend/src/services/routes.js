@@ -211,7 +211,30 @@ const TRANSITIONS = {
   deactivate: { from: 'active',   to: 'inactive', action: 'route.deactivate', text: 'Route deactivated' },
   reactivate: { from: 'inactive', to: 'active',  action: 'route.reactivate', text: 'Route reactivated' },
 };
-async function changeStatus(user, id, expected, kind) {
+
+/**
+ * A GPS gap is an interruption in the recording longer than `gpsGapAfterMs`.
+ * Straight lines are never drawn across a gap, so publishing one is a
+ * data-quality decision the administrator has to acknowledge explicitly.
+ */
+async function unacknowledgedGaps(client, id) {
+  const { rows } = await client.query(
+    `SELECT sequence_number, recorded_at FROM route_points
+      WHERE route_id=$1 ORDER BY sequence_number`, [id]);
+  const gaps = [];
+  for (let i = 1; i < rows.length; i++) {
+    const before = rows[i - 1].recorded_at ? new Date(rows[i - 1].recorded_at).getTime() : null;
+    const after = rows[i].recorded_at ? new Date(rows[i].recorded_at).getTime() : null;
+    if (before == null || after == null) continue;
+    const delta = after - before;
+    if (delta > config.gpsGapAfterMs) {
+      gaps.push({ afterSequence: rows[i - 1].sequence_number, gapSeconds: Math.round(delta / 1000) });
+    }
+  }
+  return gaps;
+}
+
+async function changeStatus(user, id, expected, kind, options = {}) {
   const t = TRANSITIONS[kind];
   return withTransaction(async (c) => {
     const before = await lockAndCheck(c, id, expected);
@@ -222,6 +245,12 @@ async function changeStatus(user, id, expected, kind) {
       if (kind === 'publish') {
         const w = await c.query('SELECT location_id FROM route_waypoints WHERE route_id=$1', [id]);
         if (w.rows.length) await assertLocationsActive(c, w.rows.map((x) => x.location_id), 'Waypoints');
+        const gaps = await unacknowledgedGaps(c, id);
+        if (gaps.length && !options.acknowledgeGaps) {
+          throw conflict(
+            `${gaps.length} GPS gap${gaps.length === 1 ? '' : 's'} detected. Review the recording and acknowledge before publishing.`,
+            { gaps }, 'GPS_GAPS_UNACKNOWLEDGED');
+        }
       }
     }
     const beforeSnap = await snapshot(c, id);

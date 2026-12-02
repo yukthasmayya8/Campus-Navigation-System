@@ -236,6 +236,70 @@ test('POST /admin/locations – 409 when another location is nearby', async () =
   } finally { c2.release(); }
 });
 
+test('POST /admin/locations – persists Field Survey metadata on create and update', async () => {
+  const pool = getPool(); const c = await pool.connect();
+  let userId;
+  try {
+    await c.query('BEGIN');
+    userId = await seedUser(c, { name: 'SurveyAdmin', email: 'surveyadmin@test.local', password: 'Survey1Admin', role: 'admin' });
+    await c.query('COMMIT');
+  } finally { c.release(); }
+
+  const cookie = await loginCookie('surveyadmin@test.local', 'Survey1Admin');
+  const surveyedAt = '2026-12-01T09:15:00.000Z';
+  const created = await req('POST', '/admin/locations', {
+    cookie,
+    body: {
+      name: 'Surveyed Entrance Block', description: 'Field-surveyed entrance',
+      latitude: 13.3510, longitude: 74.7810,
+      surveyAccuracy: 7.5, surveyedAt, surveySampleCount: 24, surveyDurationSeconds: 30,
+    },
+  });
+  assert.strictEqual(created.status, 201, JSON.stringify(created.data));
+  assert.strictEqual(created.data.surveyAccuracy, 7.5);
+  assert.strictEqual(new Date(created.data.surveyedAt).toISOString(), surveyedAt);
+  assert.strictEqual(created.data.surveySampleCount, 24);
+  assert.strictEqual(created.data.surveyDurationSeconds, 30);
+  assert.strictEqual(created.data.surveyedBy, userId);
+
+  const locId = created.data.locationId;
+  const updatedAt = '2026-12-01T10:05:00.000Z';
+  const updated = await req('PUT', `/admin/locations/${locId}`, {
+    cookie,
+    body: {
+      expectedVersion: created.data.versionNumber,
+      surveyAccuracy: 6.2, surveyedAt: updatedAt, surveySampleCount: 31, surveyDurationSeconds: 45,
+    },
+  });
+  assert.strictEqual(updated.status, 200, JSON.stringify(updated.data));
+  assert.strictEqual(updated.data.surveyAccuracy, 6.2);
+  assert.strictEqual(new Date(updated.data.surveyedAt).toISOString(), updatedAt);
+  assert.strictEqual(updated.data.surveySampleCount, 31);
+  assert.strictEqual(updated.data.surveyDurationSeconds, 45);
+
+  // Read it back through the admin detail endpoint to prove persistence.
+  const read = await req('GET', `/admin/locations/${locId}`, { cookie });
+  assert.strictEqual(read.status, 200, JSON.stringify(read.data));
+  assert.strictEqual(read.data.surveyAccuracy, 6.2);
+  assert.strictEqual(read.data.surveySampleCount, 31);
+  assert.strictEqual(read.data.surveyDurationSeconds, 45);
+
+  // The historical snapshot must carry the surveyed metadata too.
+  const v1 = await req('GET', `/admin/locations/${locId}/versions/1`, { cookie });
+  assert.strictEqual(v1.status, 200, JSON.stringify(v1.data));
+  assert.strictEqual(v1.data.snapshot.surveyAccuracy, 7.5);
+  assert.strictEqual(v1.data.snapshot.surveySampleCount, 24);
+
+  // Cleanup
+  const c2 = await pool.connect();
+  try {
+    await c2.query('DELETE FROM location_versions WHERE location_id=$1', [locId]);
+    await c2.query('DELETE FROM locations WHERE location_id=$1', [locId]);
+    await c2.query('DELETE FROM audit_logs WHERE administrator_id=$1', [userId]);
+    await c2.query('DELETE FROM users WHERE user_id=$1', [userId]);
+  } finally { c2.release(); }
+});
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 3. Routes – draft → points → publish → GET public
 // ═══════════════════════════════════════════════════════════════════════════
@@ -296,6 +360,66 @@ test('Route lifecycle: create draft → append points → publish → GET /route
     for (const id of [srcId, dstId]) {
       await c2.query('DELETE FROM location_versions WHERE location_id=$1', [id]);
       await c2.query('DELETE FROM locations WHERE location_id=$1', [id]);
+    }
+    await c2.query('DELETE FROM users WHERE user_id=$1', [userId]);
+  } finally { c2.release(); }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 3b. GPS gap acknowledgement
+// ═══════════════════════════════════════════════════════════════════════════
+test('POST /admin/routes/:id/publish – refuses to publish unacknowledged GPS gaps', async () => {
+  const pool = getPool(); const c = await pool.connect();
+  let userId, srcId, dstId, routeId;
+  try {
+    await c.query('BEGIN');
+    userId = await seedUser(c, { name: 'GapAdmin', email: 'gapadmin@test.local', password: 'Gap1Admin', role: 'admin' });
+    srcId = await seedLocation(c, userId, { name: 'Gap Test Src', lat: 13.3550, lng: 74.7820 });
+    dstId = await seedLocation(c, userId, { name: 'Gap Test Dst', lat: 13.3560, lng: 74.7830 });
+    await c.query('COMMIT');
+  } finally { c.release(); }
+
+  const cookie = await loginCookie('gapadmin@test.local', 'Gap1Admin');
+  const draft = await req('POST', '/admin/routes', {
+    cookie,
+    body: { sourceLocationId: srcId, destinationLocationId: dstId, routeName: 'Gap Test Route',
+      directionality: 'one_way', waypointLocationIds: [] },
+  });
+  routeId = draft.data.routeId;
+  const version = draft.data.versionNumber;
+
+  // 35 s between points 2 and 3 – longer than the 15 s GPS gap threshold.
+  await req('POST', `/admin/routes/${routeId}/points`, {
+    cookie,
+    body: { points: [
+      { sequenceNumber: 1, latitude: 13.3550, longitude: 74.7820, recordedAt: '2026-12-01T09:00:00.000Z' },
+      { sequenceNumber: 2, latitude: 13.3553, longitude: 74.7823, recordedAt: '2026-12-01T09:00:05.000Z' },
+      { sequenceNumber: 3, latitude: 13.3557, longitude: 74.7827, recordedAt: '2026-12-01T09:00:40.000Z' },
+      { sequenceNumber: 4, latitude: 13.3560, longitude: 74.7830, recordedAt: '2026-12-01T09:00:45.000Z' },
+    ] },
+  });
+
+  const refused = await req('POST', `/admin/routes/${routeId}/publish`, { cookie, body: { expectedVersion: version } });
+  assert.strictEqual(refused.status, 409, JSON.stringify(refused.data));
+  assert.strictEqual(refused.data.error.code, 'GPS_GAPS_UNACKNOWLEDGED');
+  assert.ok(refused.data.error.details.gaps.length >= 1);
+
+  const accepted = await req('POST', `/admin/routes/${routeId}/publish`, {
+    cookie, body: { expectedVersion: version, acknowledgeGaps: true },
+  });
+  assert.strictEqual(accepted.status, 200, JSON.stringify(accepted.data));
+  assert.strictEqual(accepted.data.status, 'active');
+
+  const c2 = await pool.connect();
+  try {
+    await c2.query('DELETE FROM route_waypoints WHERE route_id=$1', [routeId]);
+    await c2.query('DELETE FROM route_points WHERE route_id=$1', [routeId]);
+    await c2.query('DELETE FROM route_versions WHERE route_id=$1', [routeId]);
+    await c2.query(`DELETE FROM audit_logs WHERE entity_id=$1 AND entity_type='route'`, [routeId]);
+    await c2.query('DELETE FROM routes WHERE route_id=$1', [routeId]);
+    for (const locId of [srcId, dstId]) {
+      await c2.query('DELETE FROM location_versions WHERE location_id=$1', [locId]);
+      await c2.query('DELETE FROM locations WHERE location_id=$1', [locId]);
     }
     await c2.query('DELETE FROM users WHERE user_id=$1', [userId]);
   } finally { c2.release(); }

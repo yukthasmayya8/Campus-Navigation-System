@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   adminRoutesList, getRoute, publishRoute, deactivateRoute, reactivateRoute, discardRoute, updateRoute, errorMessage,
 } from '../../api.js';
-import { formatDistance } from '../../lib/geo.js';
+import { formatDistance, GAP_AFTER_MS } from '../../lib/geo.js';
 import MapView from '../MapView.jsx';
 import RouteFacts from '../RouteFacts.jsx';
 import HistoryPanel from './HistoryPanel.jsx';
@@ -72,10 +72,30 @@ export default function RouteManager({ user, onChange }) {
   }
 
   async function changeStatus(route, action) {
-    if (!window.confirm(`${action === 'publish' ? 'Publish' : action === 'discard' ? 'Discard' : action === 'deactivate' ? 'Deactivate' : 'Reactivate'} “${route.routeName}”?`)) return;
+    setErr(''); setMsg('');
+    let gapCount = 0;
+    if (action === 'publish') {
+      setBusy(true);
+      try {
+        const detail = await getRoute(route.routeId);
+        const pts = detail.points || [];
+        for (let i = 1; i < pts.length; i++) {
+          const a = Date.parse(pts[i - 1].recordedAt);
+          const b = Date.parse(pts[i].recordedAt);
+          if (Number.isFinite(a) && Number.isFinite(b) && b - a > GAP_AFTER_MS) gapCount += 1;
+        }
+      } catch (e) {
+        setErr(errorMessage(e)); setBusy(false); return;
+      }
+      setBusy(false);
+    }
+    const gapWarning = gapCount
+      ? `\n\n⚠ ${gapCount} GPS gap${gapCount === 1 ? '' : 's'} detected. A straight line is never drawn across a gap, so publishing this recording is an explicit data-quality decision.`
+      : '';
+    if (!window.confirm(`${action === 'publish' ? 'Publish' : action === 'discard' ? 'Discard' : action === 'deactivate' ? 'Deactivate' : 'Reactivate'} “${route.routeName}”?${gapWarning}`)) return;
     setBusy(true); setErr(''); setMsg('');
     try {
-      if (action === 'publish') await publishRoute(route.routeId, route.versionNumber);
+      if (action === 'publish') await publishRoute(route.routeId, route.versionNumber, gapCount > 0);
       else if (action === 'deactivate') await deactivateRoute(route.routeId, route.versionNumber);
       else if (action === 'reactivate') await reactivateRoute(route.routeId, route.versionNumber);
       else if (action === 'discard') await discardRoute(route.routeId);

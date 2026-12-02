@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Shared browser-geolocation capture logic.
  *
  * One implementation is used by admin building capture and public "start from my
@@ -257,4 +257,125 @@ export function gpsConfidence(fix, limits = CAPTURE_LIMITS) {
   if (fix.accuracy > (limits.maxAccuracyM || 30)) return 'low';
   if (fix.accuracy <= (limits.targetAccuracyM || 20)) return 'high';
   return 'moderate';
+}
+
+/* ------------------------------------------------------------------------- *
+ * Field survey mode
+ *
+ * A field survey is a deliberately longer capture used to fix a building
+ * entrance/reference coordinate. It collects every accepted fix for a fixed
+ * window (30 s by default, 60 s maximum), rejects readings worse than 15 m,
+ * and reports the median latitude/longitude. The median is robust to a single
+ * bad satellite solution; it is never used to alter route geometry.
+ * ------------------------------------------------------------------------- */
+
+export const SURVEY_LIMITS = Object.freeze({
+  durationMs: 30000,
+  minDurationMs: 15000,
+  maxDurationMs: 60000,
+  maxAccuracyM: 15,
+  timeoutMs: 15000,
+  minSamples: 3,
+});
+
+export function median(values) {
+  const nums = (values || []).filter((v) => Number.isFinite(v)).slice().sort((a, b) => a - b);
+  if (!nums.length) return null;
+  const mid = Math.floor(nums.length / 2);
+  return nums.length % 2 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+}
+
+/**
+ * Build the persisted survey result from accepted fixes. Pure function so the
+ * median/accuracy/count logic is unit-testable without a browser.
+ */
+export function computeSurveyResult(samples, durationSeconds, limits = SURVEY_LIMITS) {
+  const accepted = (samples || []).filter((s) => s
+    && Number.isFinite(s.latitude) && Number.isFinite(s.longitude)
+    && Number.isFinite(s.accuracy) && s.accuracy <= limits.maxAccuracyM);
+  if (accepted.length < limits.minSamples) {
+    return { ok: false, reason: 'insufficient_samples', samples: accepted.length, message: `Only ${accepted.length} good GPS sample${accepted.length === 1 ? '' : 's'} were collected (need ${limits.minSamples}). Move outdoors and retry.` };
+  }
+  const latitude = median(accepted.map((s) => s.latitude));
+  const longitude = median(accepted.map((s) => s.longitude));
+  const accuracy = median(accepted.map((s) => s.accuracy));
+  const spreadMeters = Math.max(0, ...accepted.map((s) => haversineMeters(
+    { latitude, longitude }, s,
+  )));
+  return {
+    ok: true,
+    latitude, longitude,
+    accuracy: Number(accuracy.toFixed(2)),
+    sampleCount: accepted.length,
+    durationSeconds: Math.max(0, Math.round(durationSeconds || 0)),
+    spreadMeters: Number(spreadMeters.toFixed(1)),
+    capturedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Collect a field-survey fix set for `durationMs`. Only fixes at or below
+ * `maxAccuracyM` (15 m default) are retained. Resolves with a median result or
+ * rejects with a GpsCaptureError. `geolocation` is injectable for tests.
+ */
+export function surveyPosition(options = {}, geolocation = globalThis.navigator?.geolocation) {
+  const cfg = { ...SURVEY_LIMITS, ...options };
+  const durationMs = Math.min(cfg.maxDurationMs, Math.max(cfg.minDurationMs, cfg.durationMs));
+  return new Promise((resolve, reject) => {
+    if (cfg.signal?.aborted) { reject(new GpsCaptureError('cancelled', 'Field survey was cancelled.')); return; }
+    if (!geolocation || typeof geolocation.watchPosition !== 'function') {
+      reject(new GpsCaptureError('unsupported', 'This browser does not support location access. Use a modern mobile browser.'));
+      return;
+    }
+    if (!secureContextAllowed(cfg.window)) {
+      reject(new GpsCaptureError('insecure', 'Location access requires HTTPS (or localhost). Open this site over https:// and retry.'));
+      return;
+    }
+    let settled = false;
+    let watchId = null;
+    let timer = null;
+    let lastError = null;
+    const samples = [];
+    const startedAt = Date.now();
+    const cleanup = () => {
+      if (watchId !== null && typeof geolocation.clearWatch === 'function') {
+        try { geolocation.clearWatch(watchId); } catch { /* ignore */ }
+      }
+      if (timer !== null) clearTimeout(timer);
+      cfg.signal?.removeEventListener?.('abort', onAbort);
+    };
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) { reject(error); return; }
+      const result = computeSurveyResult(samples, (Date.now() - startedAt) / 1000, cfg);
+      if (!result.ok) {
+        reject(new GpsCaptureError(result.reason, result.message, { samples: result.samples }));
+        return;
+      }
+      resolve({ ...result, samples: samples.slice() });
+    };
+    const onAbort = () => finish(new GpsCaptureError('cancelled', 'Field survey was cancelled.'));
+    cfg.signal?.addEventListener?.('abort', onAbort);
+    timer = setTimeout(() => finish(), durationMs);
+    try {
+      watchId = geolocation.watchPosition(
+        (position) => {
+          const fix = normalisePosition(position);
+          if (!Number.isFinite(fix.latitude) || !Number.isFinite(fix.longitude) || !Number.isFinite(fix.accuracy)) return;
+          if (fix.accuracy > cfg.maxAccuracyM) return;
+          samples.push(fix);
+        },
+        (err) => {
+          if (err?.code === 1) { finish(new GpsCaptureError('permission_denied', geolocationErrorMessage(err))); return; }
+          lastError = err;
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: cfg.timeoutMs },
+      );
+    } catch (err) {
+      finish(new GpsCaptureError('unavailable', geolocationErrorMessage(err)));
+    }
+    void lastError;
+  });
 }
