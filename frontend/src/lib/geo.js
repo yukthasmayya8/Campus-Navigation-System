@@ -1,5 +1,6 @@
 /** Pure geo helpers for navigation and recording (no DOM, unit-tested). Distances in metres. */
-import { GPS_THRESHOLDS } from './gpsThresholds.js';
+// The position filter lives in its own pure module; re-export keeps older imports working.
+export { GpsFilter } from './positionFilter.js';
 const R = 6371008.8;
 const rad = (d) => (d * Math.PI) / 180;
 const deg = (r) => (r * 180) / Math.PI;
@@ -62,48 +63,6 @@ export function locateOnPath(pos, points) {
     longitude: pos.longitude + deg(best.x / (R * Math.cos(rad(pos.latitude)))),
   };
   return { distance: best.distance, segment: best.segment, remaining, point };
-}
-
-/**
- * GPS fix filter + smoothing.
- *  - drops fixes with poor accuracy (> maxAccuracy m)
- *  - drops physically impossible jumps (> maxSpeed m/s)
- *  - smooths by accuracy-weighted averaging with the previous estimate
- */
-export class GpsFilter {
-  constructor({ maxAccuracy = GPS_THRESHOLDS.navigationMaxM, maxSpeed = 12, maxAgeMs = GPS_THRESHOLDS.navigationStaleMs, now = () => Date.now() } = {}) {
-    this.maxAccuracy = maxAccuracy;
-    this.maxSpeed = maxSpeed;
-    this.maxAgeMs = maxAgeMs;
-    this.now = now;
-    this.last = null;
-  }
-  reset() { this.last = null; }
-  accept(fix) {
-    const { latitude, longitude } = fix;
-    const accuracy = Number.isFinite(fix.accuracy) ? fix.accuracy : this.maxAccuracy;
-    const time = Number.isFinite(fix.timestamp) ? fix.timestamp : this.now();
-    if (![latitude, longitude].every(Number.isFinite)) return { ok: false, reason: 'invalid' };
-    if (accuracy > this.maxAccuracy) return { ok: false, reason: 'low_accuracy' };
-    if (Math.abs(this.now() - time) > this.maxAgeMs) return { ok: false, reason: 'stale' };
-    if (this.last) {
-      if (time < this.last.time) return { ok: false, reason: 'stale' };
-      const dt = Math.max((time - this.last.time) / 1000, 0.001);
-      const movement = haversine(this.last, { latitude, longitude });
-      if (movement / dt > this.maxSpeed) return { ok: false, reason: 'jump' };
-      // Adaptive weighting: stationary drift is suppressed, while walking fixes are
-      // allowed to influence the estimate more strongly to reduce turn latency.
-      const speedMps = movement / dt;
-      const stationary = speedMps < 0.4;
-      const wOld = 1 / (this.last.accuracy ** 2);
-      const wNewBase = 1 / (accuracy ** 2);
-      const wNew = stationary ? wNewBase * 0.25 : speedMps > 1.5 ? wNewBase * 2 : wNewBase;
-      const k = wNew / (wOld + wNew);
-      const sm = { latitude: this.last.latitude + k * (latitude - this.last.latitude), longitude: this.last.longitude + k * (longitude - this.last.longitude) };
-      this.last = { ...sm, accuracy: Math.min(accuracy, this.last.accuracy + 1), time };
-    } else this.last = { latitude, longitude, accuracy, time };
-    return { ok: true, position: { latitude: this.last.latitude, longitude: this.last.longitude }, accuracy };
-  }
 }
 
 /** Split a recorded polyline wherever a signal gap was explicitly marked. */

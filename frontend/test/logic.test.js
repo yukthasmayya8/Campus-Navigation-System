@@ -15,11 +15,12 @@ test('locateOnPath: distance to path and remaining metres', () => {
   near(r.distance, 20, 0.5); near(r.remaining, 75, 1);
 });
 test('GpsFilter drops poor accuracy and impossible jumps, keeps good fixes', () => {
-  const f = new GpsFilter(); const t = Date.now();
+  const t = Date.now() - 5000;
+  const f = new GpsFilter({ now: () => t + 5000 });
   assert.strictEqual(f.accept({ ...line[0], accuracy: 80, timestamp: t }).reason, 'low_accuracy');
   assert.ok(f.accept({ ...line[0], accuracy: 5, timestamp: t }).ok);
   assert.strictEqual(f.accept({ ...line[2], accuracy: 5, timestamp: t + 1000 }).reason, 'jump'); // 100 m in 1 s
-  assert.ok(f.accept({ ...line[1], accuracy: 5, timestamp: t + 10000 }).ok);
+  assert.ok(f.accept({ ...line[0], latitude: 13 + 10 * M, accuracy: 5, timestamp: t + 4000 }).ok);
 });
 
 test('GpsFilter rejects stale and out-of-order fixes', () => {
@@ -27,17 +28,23 @@ test('GpsFilter rejects stale and out-of-order fixes', () => {
   const f = new GpsFilter({ now: () => now });
   assert.ok(f.accept({ ...line[0], accuracy: 5, timestamp: now - 1000 }).ok);
   assert.strictEqual(f.accept({ ...line[1], accuracy: 5, timestamp: now - 60000 }).reason, 'stale');
-  assert.strictEqual(f.accept({ ...line[1], accuracy: 5, timestamp: now - 2000 }).reason, 'stale');
+  assert.strictEqual(f.accept({ ...line[1], accuracy: 5, timestamp: now - 2000 }).reason, 'backwards');
 });
-test('PathTracker: off-path needs 3 consecutive bad fixes; arrival detected', () => {
+test('PathTracker: off-path needs consensus and 3 consecutive bad fixes; arrival needs confirmation', () => {
   const tr = new PathTracker(line);
-  let t = Date.now() - 18000;
-  const fix = (lat, lngOff = 0) => ({ latitude: lat, longitude: 74 + lngOff, accuracy: 5, timestamp: (t += 6000) });
+  let t = Date.now() - 2000;
+  const fix = (lat, lngOff = 0) => ({ latitude: lat, longitude: 74 + lngOff, accuracy: 5, timestamp: (t += 1000) });
   const off = 60 * M / Math.cos(13 * Math.PI / 180);
-  assert.strictEqual(tr.update(fix(13 + 10 * M, off)).offPath, false);
-  assert.strictEqual(tr.update(fix(13 + 12 * M, off)).offPath, false);
-  assert.strictEqual(tr.update(fix(13 + 14 * M, off)).offPath, true);
-  const tr2 = new PathTracker(line); t = Date.now() - 6000;
+  assert.ok(tr.update({ latitude: 13, longitude: 74, accuracy: 5, timestamp: t }).ok);
+  // First two 60 m jumps are rejected (no consensus), so the dot never moves.
+  assert.ok(!tr.update(fix(13 + 10 * M, off)).offPath);
+  assert.ok(!tr.update(fix(13 + 12 * M, off)).offPath);
+  // Third agrees -> accepted relocation; two more sustained fixes trigger off-path.
+  assert.ok(!tr.update(fix(13 + 14 * M, off)).offPath);
+  assert.ok(!tr.update(fix(13 + 15 * M, off)).offPath);
+  assert.strictEqual(tr.update(fix(13 + 16 * M, off)).offPath, true);
+  const tr2 = new PathTracker(line); t = Date.now() - 2000;
+  assert.strictEqual(tr2.update(fix(13 + 95 * M)).arrived, false);
   assert.strictEqual(tr2.update(fix(13 + 95 * M)).arrived, true);
 });
 test('offline alternatives: reverse only for bidirectional, never one-way', () => {
