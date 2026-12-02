@@ -194,6 +194,13 @@ export default function MapView({
   /* Device GPS marker: always the actual fix, never a building coordinate or snapped point. */
   useEffect(() => {
     if (!ready || !map.current) return;
+    // No point/location mapping in drone view; it is a plain campus-photo reference.
+    if (mapType === 'drone') {
+      if (userMarker.current) { map.current.removeLayer(userMarker.current); userMarker.current = null; }
+      if (accuracyCircle.current) { map.current.removeLayer(accuracyCircle.current); accuracyCircle.current = null; }
+      if (headingMarker.current) { map.current.removeLayer(headingMarker.current); headingMarker.current = null; }
+      return;
+    }
     if (!userPosition || !Number.isFinite(userPosition.latitude) || !Number.isFinite(userPosition.longitude)) {
       if (userMarker.current) { map.current.removeLayer(userMarker.current); userMarker.current = null; }
       if (accuracyCircle.current) { map.current.removeLayer(accuracyCircle.current); accuracyCircle.current = null; }
@@ -234,7 +241,7 @@ export default function MapView({
     } else if (headingMarker.current) {
       map.current.removeLayer(headingMarker.current); headingMarker.current = null;
     }
-  }, [ready, userPosition, heading]);
+  }, [ready, userPosition, heading, mapType]);
 
   /* Follow-me: pan on fixes while enabled; a user pan disables it in the parent. */
   useEffect(() => {
@@ -261,7 +268,7 @@ export default function MapView({
   /* Optional, visually distinct projection on the route (navigation state only). */
   useEffect(() => {
     if (!ready || !map.current) return;
-    if (!projectedPosition || !Number.isFinite(projectedPosition.latitude)) {
+    if (mapType === 'drone' || !projectedPosition || !Number.isFinite(projectedPosition.latitude)) {
       if (projectedMarker.current) { map.current.removeLayer(projectedMarker.current); projectedMarker.current = null; }
       return;
     }
@@ -270,7 +277,7 @@ export default function MapView({
       projectedMarker.current = L.circleMarker(ll, { radius: 6, color: '#1a73e8', weight: 2, fillColor: '#fff', fillOpacity: 0.9, dashArray: '3 3' })
         .bindTooltip('Projected onto route', { direction: 'top' }).addTo(map.current);
     } else projectedMarker.current.setLatLng(ll);
-  }, [ready, projectedPosition]);
+  }, [ready, projectedPosition, mapType]);
 
   const recenterOnMe = () => {
     if (userPosition && Number.isFinite(userPosition.latitude) && Number.isFinite(userPosition.longitude)) {
