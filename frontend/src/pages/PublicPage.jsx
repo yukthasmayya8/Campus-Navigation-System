@@ -464,7 +464,13 @@ export default function PublicPage() {
     let id = null;
     try {
       id = navigator.geolocation.watchPosition(
-        (p) => { try { observeBuilding(normalisePosition(p)); } catch { /* ignore */ } },
+        (p) => {
+          try {
+            const fix = normalisePosition(p);
+            observeBuilding(fix);
+            setRawGps(fix); posRef.current = fix;
+          } catch { /* ignore */ }
+        },
         () => { /* a quiet map view keeps working without GPS */ },
         { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
       );
