@@ -55,7 +55,7 @@ export default function MapView({
   locations = [], route = null, userPosition = null, projectedPosition = null, startId, destinationId,
   fit = true, followMe = false, heading = null, recenterNonce = 0, onFollowMeChange,
   onSelectLocation, onLocateMe, height, className = '',
-  mapType: mapTypeProp, onMapTypeChange,
+  mapType: mapTypeProp, onMapTypeChange, defaultMapType, showMyLocation = true,
 }) {
   const el = useRef(null);
   const map = useRef(null);
@@ -73,7 +73,7 @@ export default function MapView({
   followChangeRef.current = onFollowMeChange;
   const locatePending = useRef(false);
   const [ready, setReady] = useState(false);
-  const [mapType, setMapType] = useState(() => (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('campus-map-type')) || mapTypeProp || 'satellite');
+  const [mapType, setMapType] = useState(() => (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('campus-map-type')) || mapTypeProp || defaultMapType || 'satellite');
   const fitted = useRef('');
 
   // Sync controlled prop
@@ -82,7 +82,10 @@ export default function MapView({
   useEffect(() => {
     if (!el.current) return undefined;
     const m = L.map(el.current, { zoomControl: false, attributionControl: true }).setView(DEFAULT_CENTER, 17);
-    baseLayer.current = L.tileLayer(TILE_URLS[mapType], { maxZoom: 20, attribution: TILE_ATTRIBUTIONS[mapType] }).addTo(m);
+    // In drone view the campus photo is a plain reference; no basemap tile is added.
+    if (mapType !== 'drone') {
+      baseLayer.current = L.tileLayer(TILE_URLS[mapType] || TILE_URLS.standard, { maxZoom: 20, attribution: TILE_ATTRIBUTIONS[mapType] }).addTo(m);
+    }
     L.control.zoom({ position: 'topright' }).addTo(m);
     // A user pan turns follow-me off; the parent owns the button state.
     m.on('dragstart', () => followChangeRef.current?.(false));
@@ -126,6 +129,9 @@ export default function MapView({
     const g = layers.current.places;
     g.clearLayers();
 
+    // Drone view is a plain campus-photo reference; point/location mapping is not drawn here.
+    if (mapType === 'drone') return;
+
     locations.forEach((l) => {
       const isStart = l.locationId === startId;
       const isDest = l.locationId === destinationId;
@@ -145,13 +151,16 @@ export default function MapView({
         try { map.current.fitBounds(L.latLngBounds(locations.map((l) => [l.latitude, l.longitude])).pad(0.25), { maxZoom: 18 }); } catch { /* ignore */ }
       }
     }
-  }, [ready, locations, startId, destinationId, route]);
+  }, [ready, locations, startId, destinationId, route, mapType]);
 
   /* Route + waypoints. Fit only when the route changes, never on every GPS fix. */
   useEffect(() => {
     if (!ready || !map.current) return;
     const g = layers.current.route;
     g.clearLayers();
+
+    // Drone view shows the plain campus photo; routes and points are omitted there.
+    if (mapType === 'drone') return;
 
     const parts = routeParts(route);
     parts.forEach((part) => {
@@ -180,7 +189,7 @@ export default function MapView({
       try { map.current.fitBounds(L.latLngBounds(all.map((p) => [p.latitude, p.longitude])).pad(0.2), { maxZoom: 18 }); } catch { /* ignore */ }
     }
     if (!route) fittedRoute.current = '';
-  }, [ready, route, fit, locations]);
+  }, [ready, route, fit, locations, mapType]);
 
   /* Device GPS marker: always the actual fix, never a building coordinate or snapped point. */
   useEffect(() => {
@@ -276,15 +285,18 @@ export default function MapView({
   return (
     <div className={`map ${className}`} style={height ? { height } : undefined}>
       <div ref={el} style={{ width: '100%', height: '100%' }} />
-      <div style={{ position: 'absolute', top: 10, left: 10, zIndex: 700, display: 'flex', gap: 4, background: 'rgba(255,255,255,0.9)', borderRadius: 8, padding: 3, boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}>
+      {/* Map type selector — placed clearly below the header so it never hides the brand. */}
+      <div className="map-type-toggle" style={{ position: 'absolute', top: 72, left: 10, zIndex: 460, display: 'flex', gap: 4, background: 'rgba(255,255,255,0.95)', backdropFilter: 'blur(6px)', borderRadius: 8, padding: 3, boxShadow: '0 2px 6px rgba(0,0,0,0.18)', border: '1px solid rgba(0,0,0,0.08)' }}>
         <button type="button" onClick={() => handleMapTypeChange('standard')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'standard' ? '#1a73e8' : 'transparent', color: mapType === 'standard' ? '#fff' : '#333', cursor: 'pointer' }}>Map</button>
         <button type="button" onClick={() => handleMapTypeChange('satellite')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'satellite' ? '#1a73e8' : 'transparent', color: mapType === 'satellite' ? '#fff' : '#333', cursor: 'pointer' }}>Satellite</button>
         <button type="button" onClick={() => handleMapTypeChange('drone')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'drone' ? '#1a73e8' : 'transparent', color: mapType === 'drone' ? '#fff' : '#333', cursor: 'pointer' }}>Drone</button>
       </div>
-      <button type="button" className="map-my-location" onClick={recenterOnMe} aria-label="My location" title="My location"
-        style={{ position: 'absolute', right: 12, bottom: 16, zIndex: 650, width: 44, height: 44, minHeight: 44, padding: 0, borderRadius: '50%', background: 'rgba(255,255,255,0.95)', border: '1px solid var(--line)', boxShadow: '0 2px 8px rgba(0,0,0,0.2)', fontSize: 20, cursor: 'pointer' }}>
-        📍
-      </button>
+      {showMyLocation && (
+        <button type="button" className="map-my-location" onClick={recenterOnMe} aria-label="My location" title="My location"
+          style={{ position: 'absolute', right: 12, bottom: 16, zIndex: 440, width: 44, height: 44, minHeight: 44, padding: 0, borderRadius: '50%', background: 'rgba(255,255,255,0.95)', border: '1px solid var(--line)', boxShadow: '0 2px 8px rgba(0,0,0,0.2)', fontSize: 20, cursor: 'pointer' }}>
+          📍
+        </button>
+      )}
     </div>
   );
 }

@@ -584,9 +584,20 @@ export default function PublicPage() {
       setGpsState(classifyGpsState(building, confidence, gpsState));
       setSheet('half');
       setGpsNote(warning || '');
-      setNotice('GPS fix captured. Review the building suggestion below; nothing was set as your start automatically.');
-      // A building suggestion is only a suggestion. `startSel` is never written here:
-      // the user must explicitly choose it as the navigation source.
+      // "Use my current location": choose the nearest building as the start.
+      // This is advisory only — clearly marked approximate, and always overridable;
+      // we never claim the user is inside the building.
+      const nearest = (locationsRef.current || [])
+        .filter((l) => Number.isFinite(l.latitude) && Number.isFinite(l.longitude))
+        .sort((a, b) => haversine(fix, a) - haversine(fix, b))[0];
+      resetPlanning();
+      if (nearest) {
+        setStartSel(itemFor(nearest));
+        const dist = Math.round(haversine(fix, nearest));
+        setNotice(`Detected your location. Start set to the nearest building: ${nearest.name} (approximate, ~${dist} m${building?.status === 'between' ? ', between buildings' : ''}). Change it manually if this is wrong.`);
+      } else {
+        setNotice('GPS fix captured. Choose a starting building manually.');
+      }
     } catch (e) {
       const msg = e?.message || 'Could not get your location. Pick a starting building manually.';
       if (e?.code === 'poor_accuracy' || /accuracy/i.test(msg)) setGpsNote('GPS is weak right now. Prefer selecting a starting building.');
@@ -780,6 +791,16 @@ export default function PublicPage() {
           <>
             <div>
               <label htmlFor="start-search">Starting building</label>
+              <select
+                id="start-select"
+                className="building-select"
+                aria-label="Choose starting building from list"
+                value={startSel?.id != null ? String(startSel.id) : ''}
+                onChange={(e) => { resetPlanning(); const loc = locations.find((l) => String(l.locationId) === e.target.value); setStartSel(loc ? itemFor(loc) : null); if (loc) setSheet('half'); }}
+              >
+                <option value="">Select a starting building…</option>
+                {[...locations].sort((a, b) => String(a.name).localeCompare(String(b.name))).map((l) => <option key={l.locationId} value={String(l.locationId)}>{l.name}</option>)}
+              </select>
               <SearchBox
                 id="start-search"
                 value={startSel}
@@ -806,6 +827,14 @@ export default function PublicPage() {
                     {buildingStatus.reference && <div className="loc-card-desc">{buildingStatus.reference}</div>}
                     <div className="loc-card-desc">{buildingStatus.detail}</div>
                     {rawGps && <div className="loc-card-desc mono" style={{ fontSize: 11 }}>{formatFixLine(rawGps)}</div>}
+                    {(() => {
+                      // Nearest building's stored reference coordinate (not a claim of being inside it).
+                      const cands = [...(currentBuilding?.candidates || [])].sort((a, b) => a.distance - b.distance);
+                      const near = cands[0]?.location;
+                      return near && Number.isFinite(near.latitude) && Number.isFinite(near.longitude)
+                        ? <div className="loc-card-desc mono" style={{ fontSize: 11 }}>Nearest reference point ({cands[0].name ?? cands[0].location.name}): {Number(near.latitude).toFixed(6)}, {Number(near.longitude).toFixed(6)}</div>
+                        : null;
+                    })()}
                     {suggestedBuilding && String(startSel?.id) !== String(suggestedBuilding.locationId) && (
                       <button
                         type="button"
@@ -827,6 +856,16 @@ export default function PublicPage() {
 
             <div>
               <label htmlFor="dest-search">Destination</label>
+              <select
+                id="dest-select"
+                className="building-select"
+                aria-label="Choose destination from list"
+                value={destSel?.id != null ? String(destSel.id) : ''}
+                onChange={(e) => { resetPlanning(); const loc = locations.find((l) => String(l.locationId) === e.target.value); setDestSel(loc ? itemFor(loc) : null); if (loc) setSheet('half'); }}
+              >
+                <option value="">Select a destination…</option>
+                {[...locations].sort((a, b) => String(a.name).localeCompare(String(b.name))).map((l) => <option key={l.locationId} value={String(l.locationId)}>{l.name}</option>)}
+              </select>
               <SearchBox
                 id="dest-search"
                 value={destSel}
@@ -1182,12 +1221,14 @@ export default function PublicPage() {
           projectedPosition={navigating && navInfo?.projected ? navInfo.projected : null}
           startId={startSel?.id || null}
           destinationId={destSel?.id || null}
-          followMe={followMe && navigating}
+          followMe={followMe}
           heading={navigating ? headingInfo.heading : null}
           recenterNonce={recenterNonce}
           onFollowMeChange={setFollowMe}
           onLocateMe={useMyLocation}
           onSelectLocation={(l) => { setDetailsId(l.locationId); setLanded(true); setSheet('half'); }}
+          showMyLocation={false}
+          defaultMapType="drone"
         />
         {firstTip && (
           <div className="first-tip-card">
@@ -1239,7 +1280,8 @@ export default function PublicPage() {
       )}
 
       {sheet === 'peek' && !navigating && !detailsOpen && (
-        <div className="map-fabs">
+        <div className="map-fabs" role="group" aria-label="Map controls">
+          <button type="button" className="map-fab" onClick={() => { setFollowMe(true); setRecenterNonce((n) => n + 1); if (!rawGps) useMyLocation(); }} aria-label="My location" title="My location">📍</button>
           <button type="button" className={`map-fab${followMe ? ' active' : ''}`} onClick={() => setFollowMe((f) => !f)} aria-label="Toggle follow my location" title="Follow my location">🧭</button>
           <button type="button" className="map-fab" onClick={() => setSheet('half')} aria-label="Open route planner" title="Plan a route">🔎</button>
         </div>
