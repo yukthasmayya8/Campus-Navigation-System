@@ -2,6 +2,11 @@ import { haversine } from './geo.js';
 
 const NA = 'N/A';
 
+/** Debug overlay is opt-in via ?debug=1 (and never enabled by default). */
+export function isDebugEnabled(search = typeof window !== 'undefined' ? window.location.search : '') {
+  try { return new URLSearchParams(search).get('debug') === '1'; } catch { return false; }
+}
+
 function num(value, digits = 6) {
   return Number.isFinite(value) ? Number(value).toFixed(digits) : NA;
 }
@@ -69,11 +74,20 @@ export function buildGpsDiagnostics(input = {}) {
       routeId: input.selectedRoute?.routeId ?? null,
       segmentIndex: navInfoSegment(navInfoSafe(input.navInfo)),
       distanceToSegmentM: finiteOrNull(input.navInfo?.distanceFromPath),
+      crossTrackErrorM: finiteOrNull(input.navInfo?.distanceFromPath),
+      progressM: finiteOrNull(input.navInfo?.progressMeters),
       remainingRouteM: finiteOrNull(input.navInfo?.remainingMeters),
       mapMatchingState: input.navInfo?.matchConfidence || (input.navInfo ? 'matched' : 'not_navigating'),
       offRouteCounter: finiteOrNull(tracker?.strikes),
       offRouteThreshold: tracker?.opts?.offPathFixes ?? 3,
+      offRouteClearCounter: finiteOrNull(tracker?.clearStrikes),
+      weakSignal: Boolean(input.navInfo?.weakSignal),
       onRoute: input.navInfo ? !Boolean(input.navInfo.offPath) : null,
+      speedMps: finiteOrNull(input.navInfo?.filteredSpeed),
+      rawSpeedMps: finiteOrNull(input.navInfo?.rawSpeed),
+      heading: input.heading ?? null,
+      headingSource: input.headingSource ?? null,
+      filterState: input.filterReason || null,
     },
     building: {
       suggested: building?.buildingName || null,
@@ -144,6 +158,14 @@ export function formatDiagnosticsText(snapshot) {
   lines.push(`  segment: ${snapshot.routeMatching.segmentIndex ?? NA}`);
   lines.push(`  distance to segment: ${snapshot.routeMatching.distanceToSegmentM == null ? NA : `${snapshot.routeMatching.distanceToSegmentM} m`}`);
   lines.push(`  remaining route: ${snapshot.routeMatching.remainingRouteM == null ? NA : `${snapshot.routeMatching.remainingRouteM} m`}`);
+  lines.push(`  progress: ${snapshot.routeMatching.progressM == null ? NA : `${snapshot.routeMatching.progressM} m`}`);
+  lines.push(`  cross-track error: ${snapshot.routeMatching.crossTrackErrorM == null ? NA : `${snapshot.routeMatching.crossTrackErrorM} m`}`);
+  lines.push(`  filtered speed: ${snapshot.routeMatching.speedMps == null ? NA : `${snapshot.routeMatching.speedMps.toFixed(2)} m/s`}`);
+  lines.push(`  raw speed: ${snapshot.routeMatching.rawSpeedMps == null ? NA : `${snapshot.routeMatching.rawSpeedMps.toFixed(2)} m/s`}`);
+  lines.push(`  heading: ${snapshot.routeMatching.heading == null ? NA : `${snapshot.routeMatching.heading.toFixed(1)}° (${snapshot.routeMatching.headingSource})`}`);
+  lines.push(`  filter state: ${snapshot.routeMatching.filterState || NA}`);
+  lines.push(`  weak signal: ${snapshot.routeMatching.weakSignal ? 'yes' : 'no'}`);
+  lines.push(`  off-route clear counter: ${snapshot.routeMatching.offRouteClearCounter ?? NA}`);
   lines.push(`  map matching: ${snapshot.routeMatching.mapMatchingState}`);
   lines.push(`  off-route counter: ${snapshot.routeMatching.offRouteCounter ?? NA}/${snapshot.routeMatching.offRouteThreshold}`);
   lines.push(`  on route: ${snapshot.routeMatching.onRoute == null ? NA : snapshot.routeMatching.onRoute ? 'yes' : 'no'}`);

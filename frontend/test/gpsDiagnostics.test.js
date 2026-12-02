@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { buildGpsDiagnostics, formatDiagnosticsText } from '../src/lib/gpsDiagnostics.js';
+import { buildGpsDiagnostics, formatDiagnosticsText, isDebugEnabled } from '../src/lib/gpsDiagnostics.js';
+
+test('debug overlay requires an explicit ?debug=1 flag', () => {
+  assert.strictEqual(isDebugEnabled(''), false);
+  assert.strictEqual(isDebugEnabled('?from=1&to=2'), false);
+  assert.strictEqual(isDebugEnabled('?debug=1'), true);
+  assert.strictEqual(isDebugEnabled('?debug=0'), false);
+});
 import { haversine } from '../src/lib/geo.js';
 
 test('diagnostics report raw and filtered coordinates and their distance', () => {

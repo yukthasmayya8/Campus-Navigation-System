@@ -5,10 +5,12 @@ import { LocationPicker } from '../components/MapView.jsx';
 import GpsDiagnosticsPanel from '../components/GpsDiagnosticsPanel.jsx';
 import SearchBox from '../components/SearchBox.jsx';
 import LocationDetails from '../components/LocationDetails.jsx';
-import { getLocations, searchLocations, getRoutes, getNearest, submitLocationSuggestion, syncOfflineData, offlineStatus, api, me } from '../api.js';
+import { getLocations, searchLocations, getRoutes, submitLocationSuggestion, syncOfflineData, offlineStatus, api, me } from '../api.js';
 import { PathTracker } from '../lib/tracker.js';
-import { formatDistance, formatWalkTime, splitAtTimeGaps, GAP_AFTER_MS } from '../lib/geo.js';
-import { buildGraph, routeFromPosition, pathGeometry, nearestNode, alternativeFromPosition } from '../lib/routeGraph.js';
+import { formatDistance, formatWalkTime, splitAtTimeGaps, haversine, GAP_AFTER_MS } from '../lib/geo.js';
+import { findRecordedRouteFromPosition } from '../lib/recordedRoutes.js';
+import { chooseHeading } from '../lib/positionFilter.js';
+import { isDebugEnabled } from '../lib/gpsDiagnostics.js';
 import { resolveBuilding, trackBuilding, navigationSource, formatBuildingStatus } from '../lib/buildingDetection.js';
 import { captureBestPosition, normalisePosition, secureContextAllowed, gpsConfidence, formatFixCoordinates, validateCoordinateInput } from '../lib/geolocation.js';
 import { useLocationCapture } from '../hooks/useLocationCapture.js';
@@ -21,6 +23,8 @@ import RouteFacts from '../components/RouteFacts.jsx';
 const ARRIVAL_M = 15;
 const OFFPATH_M = 30;
 const OFFPATH_FIXES = 3;
+const ACTIVE_ROUTE_KEY = 'campus-nav-active-route-v1';
+const UI_INTERVAL_MS = 1000;
 
 let initialNotice = null;
 
@@ -49,7 +53,7 @@ export default function PublicPage() {
   const [detailsId, setDetailsId] = useState(null);
   const [sheet, setSheet] = useState('peek');
   const [allRoutes, setAllRoutes] = useState([]);
-  const [graph, setGraph] = useState(null);
+  const [debugEnabled, setDebugEnabled] = useState(() => isDebugEnabled());
   const [loadError, setLoadError] = useState('');
   const [landed, setLanded] = useState(false);
   const [firstTip, setFirstTip] = useState(() => {
@@ -97,7 +101,10 @@ export default function PublicPage() {
   const [cache, setCache] = useState({ syncedAt: null, routes: 0 });
   const [followMe, setFollowMe] = useState(true);
   const [reroute, setReroute] = useState(null);
+  const [recenterNonce, setRecenterNonce] = useState(0);
   const rerouteCooldown = useRef(0);
+  const uiPendingRef = useRef(null);
+  const uiLastAtRef = useRef(0);
 
   const watchId = useRef(null);
   const tracker = useRef(null);
@@ -110,11 +117,11 @@ export default function PublicPage() {
   const locationsRef = useRef(locations);
   const destSelRef = useRef(destSel);
   const selectedRef = useRef(selected);
-  const graphRef = useRef(graph);
+  const allRoutesRef = useRef(allRoutes);
   locationsRef.current = locations;
   destSelRef.current = destSel;
   selectedRef.current = selected;
-  graphRef.current = graph;
+  allRoutesRef.current = allRoutes;
   const wake = useWakeLock(navigating);
   const compass = useCompass(navigating);
   const shareInitRef = useRef(false);
@@ -186,6 +193,21 @@ export default function PublicPage() {
     setLoadError('');
     getLocations().then((locs) => {
       setLocations(locs || []);
+      locationsRef.current = locs || [];
+      // Restore an in-progress route after a reload (never raw GPS coordinates).
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(ACTIVE_ROUTE_KEY) || 'null');
+        if (saved?.route?.points?.length) {
+          setSelected(saved.route);
+          setRouteSourceLabel(saved.sourceLabel || '');
+          if (saved.destId) {
+            const l = (locs || []).find((x) => String(x.locationId) === String(saved.destId));
+            if (l) setDestSel(itemFor(l));
+          }
+          setLanded(true); setSheet('half');
+          setNotice('Route restored after reload. Tap Start navigation to continue; GPS is requested only then.');
+        }
+      } catch { /* ignore a corrupt session snapshot */ }
       // Lightly restore the last used start/destination (optional).
       try {
         const sid = localStorage.getItem('campus-nav-last-start');
@@ -220,13 +242,11 @@ export default function PublicPage() {
     loadLocations();
     refreshCache();
     if (navigator.onLine) sync();
-    // Load all published routes so the graph can connect recorded paths and support
-    // navigation from arbitrary (including intermediate) positions.
+    // Load whole published recordings so alternatives never synthesise geometry.
     (async () => {
       try {
         const snap = await api('/offline/snapshot');
         setAllRoutes(snap.routes || []);
-        setGraph(buildGraph(snap.routes || []));
         if (Array.isArray(snap.locations) && snap.locations.length) {
           setLocations((cur) => (cur && cur.length ? cur : snap.locations));
         }
@@ -266,6 +286,14 @@ export default function PublicPage() {
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [wake]);
+
+  // Arrival ends GPS acquisition; the recorded route and arrival screen remain visible.
+  useEffect(() => {
+    if (navigatingRef.current && navInfo?.arrived) {
+      stopWatch();
+      wake.release();
+    }
+  }, [navInfo?.arrived]);
 
   const fetchSuggestions = useCallback(async (q) => (await searchLocations(q, 8)).map(itemFor), []);
 
@@ -312,27 +340,63 @@ export default function PublicPage() {
     return next;
   }
 
-  /** Off-route handling: only published graph geometry, and never an automatic route switch. */
+  /** Off-route handling: only a WHOLE recorded alternative, never a new path or auto-switch. */
   function considerReroute(r) {
     if (!r.offPath || !destSelRef.current?.id || Date.now() - rerouteCooldown.current < 30000) return;
     rerouteCooldown.current = Date.now();
-    const activeGraph = graphRef.current;
-    if (!activeGraph) {
-      setReroute({ message: 'No published route graph is available on this device. Follow the recorded path or return to it.' });
-      return;
-    }
     const destLoc = destSelRef.current.loc || locationsRef.current.find((l) => l.locationId === destSelRef.current.id);
-    if (!destLoc) return;
-    const destNode = nearestNode(activeGraph, destLoc.latitude, destLoc.longitude);
-    if (!destNode || destNode.distance > 60) {
-      setReroute({ message: 'No verified route ends near your destination. The active route is unchanged.' });
+    if (!destLoc || !allRoutesRef.current.length) {
+      setReroute({ message: 'No recorded alternative is available on this device. Follow the recorded path or return to it.' });
       return;
     }
-    const candidate = alternativeFromPosition(activeGraph, r.position, destNode.node.id, selectedRef.current?.points || [], { maxSnapM: 25 });
+    const candidate = findRecordedRouteFromPosition(allRoutesRef.current, r.position, destLoc, {
+      maxSnapM: 25,
+      excludeRouteId: selectedRef.current?.routeId,
+    });
     setReroute(candidate
-      ? { candidate, message: 'A verified path from your current position is available. Switch only if you want to.' }
-      : { message: 'No verified alternative route from your current position. Follow the recorded path or return to it.' });
+      ? { candidate, message: 'A recorded path starts near you and ends at your destination. Switch only if you want to.' }
+      : { message: 'No recorded alternative starts near your current position. Follow the recorded path or return to it.' });
   }
+
+  /** UI updates are capped at ~1 Hz; route maths still runs on every fix. */
+  function flushUi(payload) {
+    if (!payload) return;
+    if (payload.fix) { setRawGps(payload.fix); posRef.current = payload.fix; }
+    if (payload.gpsState) setGpsState(payload.gpsState);
+    if (payload.note !== undefined) setGpsNote(payload.note);
+    if (payload.accepted === false) {
+      setFilterAccepted(false);
+      setFilterReason(payload.reason || 'rejected');
+    }
+    if (payload.accepted === true) {
+      setFilterAccepted(true);
+      setFilterReason('accepted');
+      setFilteredGps({ ...payload.r.position, accuracy: payload.r.accuracy });
+      setNavInfo(payload.r);
+      if (payload.r.offPath) considerReroute(payload.r);
+      else setReroute((cur) => (cur ? null : cur));
+    }
+  }
+  function queueUi(payload) {
+    uiPendingRef.current = { ...(uiPendingRef.current || {}), ...payload };
+    const now = Date.now();
+    if (now - uiLastAtRef.current >= UI_INTERVAL_MS) {
+      uiLastAtRef.current = now;
+      const next = uiPendingRef.current;
+      uiPendingRef.current = null;
+      flushUi(next);
+    }
+  }
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (!uiPendingRef.current) return;
+      uiLastAtRef.current = Date.now();
+      const next = uiPendingRef.current;
+      uiPendingRef.current = null;
+      flushUi(next);
+    }, UI_INTERVAL_MS);
+    return () => clearInterval(id);
+  }, []);
 
   function startWatch() {
     if (!('geolocation' in navigator)) {
@@ -348,41 +412,41 @@ export default function PublicPage() {
       watchId.current = navigator.geolocation.watchPosition(
         (p) => {
           const fix = normalisePosition(p);
-          // Raw device position is displayed on the map; it is never replaced by a
-          // building reference coordinate or by a projected route point.
-          setRawGps(fix);
-          posRef.current = fix;
+          const age = Date.now() - fix.timestamp;
           const building = observeBuilding(fix);
           const confidence = gpsConfidence(fix);
-          setGpsState(building?.status === 'between' ? 'ambiguous'
-            : building?.status === 'outside' ? 'outside'
-              : confidence === 'stale' ? 'stale'
-                : confidence === 'low' ? 'low'
-                  : confidence === 'moderate' ? 'moderate' : 'high');
-          if (!tracker.current) return;
-          const r = tracker.current.update(fix);
-          if (!r.ok) {
-            setFilterAccepted(false);
-            setFilterReason(r.reason);
-            setGpsNote(gpsReasonNote(r.reason, fix.accuracy));
+          const state = age > 10000 ? 'stale'
+            : building?.status === 'between' ? 'ambiguous'
+              : building?.status === 'outside' ? 'outside'
+                : confidence === 'stale' ? 'stale'
+                  : confidence === 'low' ? 'low'
+                    : confidence === 'moderate' ? 'moderate' : 'high';
+          if (!tracker.current) {
+            queueUi({ fix, gpsState: state, note: age > 10000 ? 'Searching for GPS…' : '' });
             return;
           }
-          setFilterAccepted(true);
-          setFilterReason('accepted');
-          setGpsNote('');
-          setFilteredGps({ ...r.position, accuracy: r.accuracy });
-          setNavInfo(r);
-          if (r.offPath) considerReroute(r);
-          else if (reroute) setReroute(null);
+          const r = tracker.current.update(fix);
+          if (!r.ok) {
+            queueUi({
+              fix, gpsState: state, accepted: false, reason: r.reason,
+              note: r.reason === 'stale' || age > 10000 ? 'Searching for GPS — waiting for a fresh fix.' : gpsReasonNote(r.reason, fix.accuracy),
+            });
+            return;
+          }
+          queueUi({
+            fix, gpsState: state, accepted: true, r,
+            note: r.weakSignal ? `GPS signal weak (±${Math.round(r.accuracy)} m). No off-path alerts while accuracy is poor.`
+              : age > 10000 ? 'Searching for GPS — last fix is old.' : '',
+          });
         },
         (err) => {
           gpsGoodStreakRef.current = 0;
           setGpsGoodStreak(0);
           setGpsState(err.code === 1 ? 'unavailable' : 'low');
           setGpsNote(err.code === 1
-            ? 'Location permission denied. Allow location access in your browser settings.'
+            ? 'Location permission denied. Allow location access in your browser settings, then retry.'
             : err.code === 2 ? 'Position unavailable. The recorded route remains visible; retry when GPS returns.'
-              : 'Timed out getting your position. Retrying…');
+              : 'Location request timed out. Move to an open area, then retry.');
         },
         { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
       );
@@ -399,9 +463,17 @@ export default function PublicPage() {
       return;
     }
     const segments = route.segments?.length ? route.segments : splitAtTimeGaps(route.points || []);
+    const destLoc = destSelRef.current?.loc
+      || locationsRef.current.find((l) => l.locationId === destSelRef.current?.id);
     tracker.current = new PathTracker(route.points || [], {
       segments, offPathMeters: OFFPATH_M, offPathFixes: OFFPATH_FIXES, arrivalMeters: ARRIVAL_M,
+      destinationEntrance: destLoc ? { latitude: destLoc.latitude, longitude: destLoc.longitude } : null,
     });
+    try {
+      sessionStorage.setItem(ACTIVE_ROUTE_KEY, JSON.stringify({
+        route, sourceLabel: routeSourceLabel || startSel?.label || '', destId: destSelRef.current?.id,
+      }));
+    } catch { /* session storage is optional */ }
     setSelected(route);
     setNavInfo(null);
     setFilteredGps(null);
@@ -419,8 +491,10 @@ export default function PublicPage() {
 
   function stopNav() {
     stopWatch();
+    uiPendingRef.current = null;
     wake.release();
     stopSpeech();
+    try { sessionStorage.removeItem(ACTIVE_ROUTE_KEY); } catch { /* ignore */ }
     tracker.current = null;
     navigatingRef.current = false;
     setNavigating(false);
@@ -457,7 +531,7 @@ export default function PublicPage() {
 
   async function routeFromMyLocation() {
     if (!destSel) { setNotice('Select a destination first.'); return; }
-    if (!graph) { setNotice('Published route data is not available on this device yet. Connect once to download it.'); return; }
+    if (!allRoutes.length) { setNotice('Published route data is not available on this device yet. Connect once to download it.'); return; }
     setGpsNote('');
     setLocatingMe(true);
     try {
@@ -469,30 +543,19 @@ export default function PublicPage() {
       setGpsState(classifyGpsState(building, confidence, gpsState));
       const destLoc = destSel.loc || locations.find((l) => l.locationId === destSel.id);
       if (!destLoc) { setNotice('Destination not found.'); return; }
-      const destNode = nearestNode(graph, destLoc.latitude, destLoc.longitude);
-      if (!destNode || destNode.distance > 60) {
-        setNotice('No published route ends near this destination. Your destination was not changed.');
+      const match = findRecordedRouteFromPosition(allRoutes, fix, destLoc, { maxSnapM: 40 });
+      if (!match) {
+        setNotice('No recorded path starts within 40 m of your position. Stand at a building entrance or choose a start building; no path was invented.');
         return;
       }
-      const res = routeFromPosition(graph, fix.latitude, fix.longitude, destNode.node.id, 60);
-      if (!res) {
-        setNotice('You are too far from any recorded path to connect. Move closer to a campus path and try again.');
-        return;
-      }
-      const geom = pathGeometry(res.graph, res);
       const pseudoRoute = {
-        routeId: `gps-${Date.now()}`,
-        routeName: `Verified path from your position to ${destLoc.name}`,
-        points: geom,
-        segments: [geom],
-        waypoints: [],
-        distanceMeters: Math.round(res.distance),
-        hasStairs: null, hasRamp: null, isCovered: null,
-        reversed: false,
-        sourceLabel: 'My GPS position',
+        ...match,
+        routeId: `recorded-${match.routeId}-${Date.now()}`,
+        routeName: `${match.routeName}${match.reversed ? ' (recorded in reverse)' : ''}`,
+        sourceLabel: 'My GPS position (recorded path)',
       };
-      chooseRoute(pseudoRoute, 'My GPS position');
-      setNotice(warning || `Route calculated from your GPS position (≈ ${formatDistance(res.distance)}). Follow the highlighted path.`);
+      chooseRoute(pseudoRoute, pseudoRoute.sourceLabel);
+      setNotice(warning || `Using the recorded path that starts near you (≈ ${formatDistance(match.distanceMeters)}). No geometry was invented.`);
 
     } catch (e) {
       const msg = e?.message || 'Could not get your position.';
@@ -656,6 +719,8 @@ export default function PublicPage() {
     : null;
   const suggestionIsApproximate = sourceInfo.buildingSuggestion?.status === 'approximate';
   const navSourceLabel = routeSourceLabel || startSel?.label || '—';
+  // GPS course while moving (>1 m/s), otherwise device orientation; no cone if neither.
+  const headingInfo = chooseHeading(rawGps, compass.heading);
 
   const sheetBody = () => {
     if (detailsOpen) {
@@ -975,14 +1040,14 @@ export default function PublicPage() {
                      <span><strong>GPS quality</strong></span>
                      <span><span className={`gps-dot ${gpsState === 'high' || gpsState === 'moderate' ? 'good' : 'poor'}`} /> {gpsState === 'high' ? 'High' : gpsState === 'moderate' ? 'Moderate' : gpsState === 'recovering' ? 'Recovering' : 'Low'}</span>
                    </div>
-                   {compass.heading != null ? (
+                   {headingInfo.heading != null ? (
                      <div className="nav-next" style={{ justifyContent: 'space-between' }}>
-                       <span><strong>Compass</strong></span>
+                       <span><strong>Heading</strong></span>
                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                          <span className="compass-rose" aria-hidden="true">
-                           <span style={{ display: 'inline-block', transform: `rotate(${compass.heading}deg)` }}>▲</span>
+                           <span style={{ display: 'inline-block', transform: `rotate(${headingInfo.heading}deg)` }}>▲</span>
                          </span>
-                         {Math.round(compass.heading)}°
+                         {Math.round(headingInfo.heading)}° · {headingInfo.source === 'gps_course' ? 'GPS course' : 'Device compass'}
                        </span>
                      </div>
                    ) : compass.supported ? (
@@ -1063,7 +1128,7 @@ export default function PublicPage() {
                     <button type="button" className={followMe ? 'secondary' : ''} onClick={() => setFollowMe((f) => !f)}>
                       {followMe ? 'Following' : 'Follow me'}
                     </button>
-                    <button type="button" onClick={() => { if (posRef.current) { setFollowMe(true); setNotice('Map recentered on your GPS position.'); } }}>Recenter</button>
+                    <button type="button" onClick={() => { setFollowMe(true); setRecenterNonce((n) => n + 1); setNotice('Map recentered on your GPS position.'); }}>Recenter</button>
                   </div>
                 </div>
                 <p className="muted" style={{ fontSize: 12 }}>
@@ -1081,7 +1146,7 @@ export default function PublicPage() {
             {loadError} <button type="button" className="link" onClick={loadLocations}>Retry</button>
           </div>
         )}
-        {isAdmin && (
+        {(isAdmin || debugEnabled) && (
           <GpsDiagnosticsPanel
             rawGps={rawGps}
             filteredGps={filteredGps}
@@ -1096,6 +1161,8 @@ export default function PublicPage() {
             currentBuilding={currentBuilding}
             destination={destLoc}
             now={Date.now()}
+            heading={headingInfo.heading}
+            headingSource={headingInfo.source}
           />
         )}
         <div className="cache-note">
@@ -1116,6 +1183,9 @@ export default function PublicPage() {
           startId={startSel?.id || null}
           destinationId={destSel?.id || null}
           followMe={followMe && navigating}
+          heading={navigating ? headingInfo.heading : null}
+          recenterNonce={recenterNonce}
+          onFollowMeChange={setFollowMe}
           onLocateMe={useMyLocation}
           onSelectLocation={(l) => { setDetailsId(l.locationId); setLanded(true); setSheet('half'); }}
         />
@@ -1222,10 +1292,15 @@ export default function PublicPage() {
                       if (!result) return;
                       const coords = formatFixCoordinates(result.fix);
                       setSuggestCoords({ lat: Number(coords.latitude), lng: Number(coords.longitude) });
-                      try {
-                        const nearby = await getNearest(Number(coords.latitude), Number(coords.longitude));
-                        setSuggestNearby((nearby || []).filter((n) => n.distanceMeters < 30));
-                      } catch { setSuggestNearby([]); }
+                      // Nearest is computed from cached locations on the device:
+                      // the user's coordinates are never sent to the server here.
+                      const p = { latitude: Number(coords.latitude), longitude: Number(coords.longitude) };
+                      const nearby = locationsRef.current
+                        .map((l) => ({ name: l.name, distanceMeters: Math.round(haversine(p, l)) }))
+                        .filter((n) => n.distanceMeters < 30)
+                        .sort((a, b) => a.distanceMeters - b.distanceMeters)
+                        .slice(0, 3);
+                      setSuggestNearby(nearby);
                     }} disabled={suggestGps.status === 'waiting' || suggestBusy}>
                       {suggestGps.status === 'waiting' ? 'Waiting for GPS…' : '📍 Detect my current location'}
                     </button>

@@ -53,7 +53,8 @@ function routeParts(route) {
  */
 export default function MapView({
   locations = [], route = null, userPosition = null, projectedPosition = null, startId, destinationId,
-  fit = true, followMe = false, onSelectLocation, onLocateMe, height, className = '',
+  fit = true, followMe = false, heading = null, recenterNonce = 0, onFollowMeChange,
+  onSelectLocation, onLocateMe, height, className = '',
   mapType: mapTypeProp, onMapTypeChange,
 }) {
   const el = useRef(null);
@@ -63,10 +64,13 @@ export default function MapView({
   const layers = useRef({ places: null, route: null });
   const userMarker = useRef(null);
   const accuracyCircle = useRef(null);
+  const headingMarker = useRef(null);
   const projectedMarker = useRef(null);
   const fittedRoute = useRef('');
   const selectRef = useRef(onSelectLocation);
   selectRef.current = onSelectLocation;
+  const followChangeRef = useRef(onFollowMeChange);
+  followChangeRef.current = onFollowMeChange;
   const locatePending = useRef(false);
   const [ready, setReady] = useState(false);
   const [mapType, setMapType] = useState(() => (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('campus-map-type')) || mapTypeProp || 'satellite');
@@ -80,6 +84,8 @@ export default function MapView({
     const m = L.map(el.current, { zoomControl: false, attributionControl: true }).setView(DEFAULT_CENTER, 17);
     baseLayer.current = L.tileLayer(TILE_URLS[mapType], { maxZoom: 20, attribution: TILE_ATTRIBUTIONS[mapType] }).addTo(m);
     L.control.zoom({ position: 'topright' }).addTo(m);
+    // A user pan turns follow-me off; the parent owns the button state.
+    m.on('dragstart', () => followChangeRef.current?.(false));
     layers.current.places = L.layerGroup().addTo(m);
     layers.current.route = L.layerGroup().addTo(m);
     map.current = m;
@@ -89,7 +95,7 @@ export default function MapView({
       if (droneOverlay.current) { try { droneOverlay.current.remove(); } catch { /* ignore */ } droneOverlay.current = null; }
       map.current = null; baseLayer.current = null;
       layers.current = { places: null, route: null };
-      userMarker.current = null; accuracyCircle.current = null; projectedMarker.current = null;
+      userMarker.current = null; accuracyCircle.current = null; headingMarker.current = null; projectedMarker.current = null;
     };
   }, []);
 
@@ -182,22 +188,58 @@ export default function MapView({
     if (!userPosition || !Number.isFinite(userPosition.latitude) || !Number.isFinite(userPosition.longitude)) {
       if (userMarker.current) { map.current.removeLayer(userMarker.current); userMarker.current = null; }
       if (accuracyCircle.current) { map.current.removeLayer(accuracyCircle.current); accuracyCircle.current = null; }
+      if (headingMarker.current) { map.current.removeLayer(headingMarker.current); headingMarker.current = null; }
       return;
     }
     const { latitude, longitude } = userPosition;
+    const poor = !(Number.isFinite(userPosition.accuracy) && userPosition.accuracy <= 30)
+      || (Number.isFinite(userPosition.timestamp) && Date.now() - userPosition.timestamp > 10000);
     if (!userMarker.current) {
       userMarker.current = L.circleMarker([latitude, longitude], { radius: 9, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 })
         .bindTooltip('Your GPS position', { direction: 'top', offset: [0, -8] }).addTo(map.current);
     } else {
       userMarker.current.setLatLng([latitude, longitude]);
     }
-    if (accuracyCircle.current) map.current.removeLayer(accuracyCircle.current);
+    userMarker.current.setStyle({ opacity: poor ? 0.45 : 1, fillOpacity: poor ? 0.5 : 1 });
     if (Number.isFinite(userPosition.accuracy) && userPosition.accuracy > 0) {
-      accuracyCircle.current = L.circle([latitude, longitude], {
-        radius: userPosition.accuracy, color: '#1a73e8', weight: 1, fillOpacity: 0.08,
-      }).addTo(map.current);
+      if (accuracyCircle.current) {
+        accuracyCircle.current.setLatLng([latitude, longitude]);
+        accuracyCircle.current.setRadius(userPosition.accuracy);
+      } else {
+        accuracyCircle.current = L.circle([latitude, longitude], {
+          radius: userPosition.accuracy, color: '#1a73e8', weight: 1, fillOpacity: 0.08,
+        }).addTo(map.current);
+      }
+    } else if (accuracyCircle.current) {
+      map.current.removeLayer(accuracyCircle.current); accuracyCircle.current = null;
     }
-  }, [ready, userPosition]);
+    // A heading cone is drawn only when a trustworthy heading exists.
+    if (Number.isFinite(heading)) {
+      const icon = L.divIcon({
+        className: 'heading-cone',
+        html: `<div style="transform:rotate(${heading}deg);width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:20px solid rgba(26,115,232,0.85);transform-origin:50% 100%"></div>`,
+        iconSize: [14, 20], iconAnchor: [7, 10],
+      });
+      if (headingMarker.current) { headingMarker.current.setLatLng([latitude, longitude]); headingMarker.current.setIcon(icon); }
+      else headingMarker.current = L.marker([latitude, longitude], { icon, interactive: false }).addTo(map.current);
+    } else if (headingMarker.current) {
+      map.current.removeLayer(headingMarker.current); headingMarker.current = null;
+    }
+  }, [ready, userPosition, heading]);
+
+  /* Follow-me: pan on fixes while enabled; a user pan disables it in the parent. */
+  useEffect(() => {
+    if (!ready || !map.current || !followMe || !userPosition) return;
+    if (!Number.isFinite(userPosition.latitude) || !Number.isFinite(userPosition.longitude)) return;
+    try { map.current.setView([userPosition.latitude, userPosition.longitude], Math.max(map.current.getZoom(), 17), { animate: false }); } catch { /* ignore */ }
+  }, [ready, followMe, userPosition]);
+
+  /* Explicit Recenter button: pan immediately even if no new fix has arrived. */
+  useEffect(() => {
+    if (!recenterNonce || !ready || !map.current || !userPosition) return;
+    if (!Number.isFinite(userPosition.latitude) || !Number.isFinite(userPosition.longitude)) return;
+    try { map.current.setView([userPosition.latitude, userPosition.longitude], Math.max(map.current.getZoom(), 17), { animate: true }); } catch { /* ignore */ }
+  }, [recenterNonce, ready, userPosition]);
 
   // Recenter on the user's position when explicitly requested (My location button).
   useEffect(() => {

@@ -59,6 +59,9 @@ export function normalisePosition(position) {
     latitude: position?.coords?.latitude,
     longitude: position?.coords?.longitude,
     accuracy: Number.isFinite(position?.coords?.accuracy) ? position.coords.accuracy : null,
+    // Course and speed are kept raw; heading policy is applied in chooseHeading().
+    heading: Number.isFinite(position?.coords?.heading) ? position.coords.heading : null,
+    speed: Number.isFinite(position?.coords?.speed) ? position.coords.speed : null,
     timestamp,
     capturedAt: new Date(timestamp).toISOString(),
   };

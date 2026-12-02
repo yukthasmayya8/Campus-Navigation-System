@@ -10,13 +10,14 @@ function value(v) {
 }
 
 export default function GpsDiagnosticsPanel({ rawGps, filteredGps, gpsState, gpsGoodStreak, permissionState,
-  filterAccepted, filterReason, navInfo, tracker, selectedRoute, currentBuilding, destination, now }) {
+  filterAccepted, filterReason, navInfo, tracker, selectedRoute, currentBuilding, destination, now,
+  heading = null, headingSource = null }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const snapshot = buildGpsDiagnostics({
     rawGps, filteredGps, gpsState, gpsGoodStreak, permissionState, filterAccepted, filterReason,
-    navInfo, tracker, selectedRoute, currentBuilding, destination, now,
+    navInfo, tracker, selectedRoute, currentBuilding, destination, now, heading, headingSource,
   });
 
   async function copy() {
@@ -80,8 +81,16 @@ export default function GpsDiagnosticsPanel({ rawGps, filteredGps, gpsState, gps
           <div>Segment: {value(snapshot.routeMatching.segmentIndex)}</div>
           <div>Distance to segment: {snapshot.routeMatching.distanceToSegmentM == null ? NA : `${snapshot.routeMatching.distanceToSegmentM} m`}</div>
           <div>Remaining route: {snapshot.routeMatching.remainingRouteM == null ? NA : `${snapshot.routeMatching.remainingRouteM} m`}</div>
+          <div>Progress: {snapshot.routeMatching.progressM == null ? NA : `${snapshot.routeMatching.progressM} m`}</div>
+          <div>Cross-track error: {snapshot.routeMatching.crossTrackErrorM == null ? NA : `${snapshot.routeMatching.crossTrackErrorM} m`}</div>
+          <div>Filtered speed: {snapshot.routeMatching.speedMps == null ? NA : `${snapshot.routeMatching.speedMps.toFixed(2)} m/s`}</div>
+          <div>Raw speed: {snapshot.routeMatching.rawSpeedMps == null ? NA : `${snapshot.routeMatching.rawSpeedMps.toFixed(2)} m/s`}</div>
+          <div>Heading: {snapshot.routeMatching.heading == null ? NA : `${snapshot.routeMatching.heading.toFixed(1)}° (${snapshot.routeMatching.headingSource})`}</div>
+          <div>Filter state: {value(snapshot.routeMatching.filterState)}</div>
+          <div>Weak signal: {snapshot.routeMatching.weakSignal ? 'yes' : 'no'}</div>
           <div>Map matching: {snapshot.routeMatching.mapMatchingState}</div>
           <div>Off-route counter: {snapshot.routeMatching.offRouteCounter ?? NA}/{snapshot.routeMatching.offRouteThreshold}</div>
+          <div>Off-route clear counter: {snapshot.routeMatching.offRouteClearCounter ?? NA}</div>
           <div>On route: {snapshot.routeMatching.onRoute == null ? NA : snapshot.routeMatching.onRoute ? 'yes' : 'no'}</div>
 
           <h4>Building detection</h4>
