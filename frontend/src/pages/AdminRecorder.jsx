@@ -248,7 +248,8 @@ export default function AdminRecorder() {
       const updated = await updateRoute(draft.routeId, { expectedVersion: draft.version, ...metadata() });
       setDraft({ routeId: draft.routeId, version: updated.versionNumber });
       if (publish) {
-        const published = await publishRoute(draft.routeId, updated.versionNumber);
+        const gapCount = rec.gaps.length;
+        const published = await publishRoute(draft.routeId, updated.versionNumber, gapCount > 0);
         setDraft({ routeId: draft.routeId, version: published.versionNumber });
         setPhase('done');
         setMsg('Route published. It is now visible to the public.');
