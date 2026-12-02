@@ -455,6 +455,24 @@ export default function PublicPage() {
     }
   }
 
+  /* Current-location readout while simply viewing the map (not only while navigating).
+     Separate watch; does not set navigation source or claim a building without a
+     verified boundary. Does nothing when GPS is unavailable/insecure. */
+  useEffect(() => {
+    if (navigating) return undefined;
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator) || !secureContextAllowed()) return undefined;
+    let id = null;
+    try {
+      id = navigator.geolocation.watchPosition(
+        (p) => { try { observeBuilding(normalisePosition(p)); } catch { /* ignore */ } },
+        () => { /* a quiet map view keeps working without GPS */ },
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
+      );
+    } catch { /* ignore */ }
+    return () => { if (id !== null) { try { navigator.geolocation.clearWatch(id); } catch { /* ignore */ } } };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigating]);
+
   function startNav(route = selectedRef.current) {
     if (!route) return;
     setGpsNote('');
