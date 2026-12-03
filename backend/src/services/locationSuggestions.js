@@ -85,7 +85,7 @@ async function approve(user, id, { confirmNearby = false } = {}) {
     const { rows: nearbyRows } = await c.query(
       `SELECT location_id, name, round(ST_Distance(geom, p.g)::numeric, 1)::float AS distance_m
          FROM locations, (SELECT ST_SetSRID(ST_MakePoint($2,$1),4326)::geography AS g) p
-        WHERE status='active' AND ST_DWithin(geom, p.g, $3) ORDER BY distance_m LIMIT 5`,
+        WHERE status='active' AND deleted_at IS NULL AND ST_DWithin(geom, p.g, $3) ORDER BY distance_m LIMIT 5`,
       [suggestion.latitude, suggestion.longitude, 15]);
     if (nearbyRows.length && !confirmNearby) {
       throw conflict('An active location is nearby. Confirm to approve anyway.', { nearby: nearbyRows.map((r) => ({ locationId: r.location_id, name: r.name, distanceMeters: r.distance_m })) }, 'NEARBY_LOCATION');

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  adminRoutesList, getRoute, publishRoute, deactivateRoute, reactivateRoute, discardRoute, updateRoute, errorMessage,
+  adminRoutesList, getRoute, publishRoute, deactivateRoute, reactivateRoute, discardRoute, trashRoute, updateRoute, errorMessage,
 } from '../../api.js';
 import { formatDistance, GAP_AFTER_MS } from '../../lib/geo.js';
 import MapView from '../MapView.jsx';
@@ -92,14 +92,20 @@ export default function RouteManager({ user, onChange }) {
     const gapWarning = gapCount
       ? `\n\n⚠ ${gapCount} GPS gap${gapCount === 1 ? '' : 's'} detected. A straight line is never drawn across a gap, so publishing this recording is an explicit data-quality decision.`
       : '';
-    if (!window.confirm(`${action === 'publish' ? 'Publish' : action === 'discard' ? 'Discard' : action === 'deactivate' ? 'Deactivate' : 'Reactivate'} “${route.routeName}”?${gapWarning}`)) return;
+    const actionLabel = action === 'publish' ? 'Publish'
+      : action === 'discard' ? 'Discard permanently'
+        : action === 'deactivate' ? 'Deactivate'
+          : action === 'trash' ? 'Move to Trash' : 'Reactivate';
+    const retentionNote = action === 'trash' ? '\n\nThis route can be restored for 60 days before permanent deletion.' : '';
+    if (!window.confirm(`${actionLabel} “${route.routeName}”?${gapWarning}${retentionNote}`)) return;
     setBusy(true); setErr(''); setMsg('');
     try {
       if (action === 'publish') await publishRoute(route.routeId, route.versionNumber, gapCount > 0);
       else if (action === 'deactivate') await deactivateRoute(route.routeId, route.versionNumber);
       else if (action === 'reactivate') await reactivateRoute(route.routeId, route.versionNumber);
       else if (action === 'discard') await discardRoute(route.routeId);
-      setMsg(action === 'discard' ? 'Draft discarded.' : `Route ${action === 'publish' ? 'published' : `${action}d`}.`);
+      else if (action === 'trash') await trashRoute(route.routeId, route.versionNumber);
+      setMsg(action === 'discard' ? 'Draft discarded.' : action === 'trash' ? 'Route moved to Trash for 60 days.' : `Route ${action === 'publish' ? 'published' : `${action}d`}.`);
       await load();
       onChange?.();
     } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
@@ -160,6 +166,7 @@ export default function RouteManager({ user, onChange }) {
                       )}
                       {r.status === 'active' && <button type="button" className="danger" onClick={() => changeStatus(r, 'deactivate')} disabled={busy}>Deactivate</button>}
                       {r.status === 'inactive' && <button type="button" className="secondary" onClick={() => changeStatus(r, 'reactivate')} disabled={busy}>Reactivate</button>}
+                      <button type="button" className="danger" onClick={() => changeStatus(r, 'trash')} disabled={busy}>Move to Trash</button>
                       <button type="button" onClick={() => setHistory(r)}>History</button>
                     </div>
                   </td>

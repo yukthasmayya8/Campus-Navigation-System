@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
   title: Campus Navigation System API
-  version: 1.0.0
+  version: 2.0.0
   description: |
-    Contract shared by the whole team (freeze as git tag `api-v1.0`). Public endpoints need no login.
+    Version 2.0 adds recoverable deletion and Trash endpoints. Public endpoints need no login.
     Admin endpoints need the `campus_nav_token` httpOnly cookie set by /auth/login (or `Authorization: Bearer <jwt>`).
     The backend enforces roles on every endpoint; the frontend only mirrors them (e.g. `canRestore`).
     Nullable booleans: `null` = "Not verified" and must never be shown as "No".
@@ -52,6 +52,7 @@ components:
         versionNumber: { type: integer }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        deletedAt: { type: string, format: date-time, nullable: true, description: "Admin-only soft deletion timestamp; permanently purged after 60 days" }
     NearestLocation:
       allOf: [{ $ref: '#/components/schemas/Location' }, { type: object, properties: { distanceMeters: { type: number } } }]
     Point:
@@ -263,6 +264,32 @@ paths:
       summary: Edit / correct coordinates / change image (requires expectedVersion)
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [expectedVersion], properties: { expectedVersion: { type: integer }, name: { type: string }, description: { type: string }, latitude: { type: number }, longitude: { type: number }, imageUrl: { type: string, nullable: true }, confirmNearby: { type: boolean }, surveyAccuracy: { type: number, nullable: true, minimum: 0 }, surveyedAt: { type: string, format: date-time, nullable: true }, surveySampleCount: { type: integer, nullable: true, minimum: 0 }, surveyDurationSeconds: { type: integer, nullable: true, minimum: 0 } } } } } }
       responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Location' } } } }, '409': { $ref: '#/components/responses/Error409' } }
+    delete:
+      tags: [Admin-Locations]
+      security: [{ cookieAuth: [] }]
+      summary: Move a location and its connected routes to Trash for 60 days (requires expectedVersion)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ExpectedVersion' } } } }
+      responses: { '200': { description: Moved to Trash }, '409': { $ref: '#/components/responses/Error409' } }
+  /admin/trash:
+    get:
+      tags: [Admin-Locations, Admin-Routes]
+      security: [{ cookieAuth: [] }]
+      summary: List locations and routes in Trash with expiry dates
+      responses: { '200': { description: Trash items and retentionDays } }
+  /admin/trash/locations/{id}/restore:
+    post:
+      tags: [Admin-Locations]
+      security: [{ cookieAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      summary: Restore a trashed location and routes moved with it (within 60 days)
+      responses: { '200': { description: Restored }, '404': { $ref: '#/components/responses/Error404' } }
+  /admin/trash/routes/{id}/restore:
+    post:
+      tags: [Admin-Routes]
+      security: [{ cookieAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      summary: Restore a trashed route when all its locations are active (within 60 days)
+      responses: { '200': { description: Restored }, '409': { $ref: '#/components/responses/Error409' } }
   /admin/locations/{id}/deactivate:
     post: { tags: [Admin-Locations], security: [{ cookieAuth: [] }], parameters: [{ $ref: '#/components/parameters/Id' }], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ExpectedVersion' } } } }, responses: { '200': { description: OK }, '409': { $ref: '#/components/responses/Error409' } } }
   /admin/locations/{id}/reactivate:
@@ -313,6 +340,14 @@ paths:
       parameters: [{ $ref: '#/components/parameters/Id' }]
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [points], properties: { points: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/Point' } } } } } } }
       responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { routeId: { type: integer }, received: { type: integer }, inserted: { type: integer }, totalPoints: { type: integer } } } } } }, '409': { $ref: '#/components/responses/Error409' } }
+  /admin/routes/{id}/trash:
+    post:
+      tags: [Admin-Routes]
+      security: [{ cookieAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      summary: Move a route to Trash for 60 days (requires expectedVersion)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ExpectedVersion' } } } }
+      responses: { '200': { description: Moved to Trash }, '409': { $ref: '#/components/responses/Error409' } }
   /admin/routes/{id}/publish:
     post: { tags: [Admin-Routes], security: [{ cookieAuth: [] }], summary: Draft -> active (needs >= 2 points; endpoints AND every waypoint must be active), parameters: [{ $ref: '#/components/parameters/Id' }], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ExpectedVersion' } } } }, responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error400' }, '409': { $ref: '#/components/responses/Error409' } } }
   /admin/routes/{id}/deactivate:

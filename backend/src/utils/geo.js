@@ -3,6 +3,17 @@
 const isFiniteNum = (n) => typeof n === 'number' && Number.isFinite(n);
 const validLat = (n) => isFiniteNum(n) && n >= -90 && n <= 90;
 const validLng = (n) => isFiniteNum(n) && n >= -180 && n <= 180;
+const EARTH_R = 6371008.8;
+const rad = (degrees) => (degrees * Math.PI) / 180;
+
+/** Great-circle distance in metres for {lat, lng} points. */
+function haversine(a, b) {
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2
+    + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * EARTH_R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
 
 /** Escape LIKE wildcards so user input is matched literally. */
 const escapeLike = (s) => String(s).replace(/[\\%_]/g, (c) => '\\' + c);
@@ -51,4 +62,4 @@ function diffSnapshots(a, b) {
   return changes;
 }
 
-module.exports = { validLat, validLng, escapeLike, reverseRoute, compareRoutes, diffSnapshots };
+module.exports = { validLat, validLng, haversine, escapeLike, reverseRoute, compareRoutes, diffSnapshots };

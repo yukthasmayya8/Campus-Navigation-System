@@ -6,6 +6,12 @@ Commit: `3a0e024`
 
 A full-stack campus navigation platform for **Shri Madhwa Vadiraja Institute of Technology and Management (SMVITM), Bantakal, Karnataka**.
 
+## Version 2.0 — upgraded from 1.0
+
+Version 2.0 improves building discovery and photo display, adds automatic admin GPS positioning on the editable satellite/street map, and introduces a recoverable Trash for locations and routes. Trashed records can be restored for 60 days before scheduled permanent cleanup; deleting a location also hides its connected routes and restores them together when the location is recovered. GPS building claims remain explicitly approximate unless a verified building boundary exists.
+
+Graph-based route generation now uses a defined great-circle distance helper, rejects endpoints too far from recorded paths instead of inventing a connection, and carries saved intermediate waypoints into live navigation. Live GPS updates continue while navigation is active.
+
 The system provides graph-based building discovery, verified pedestrian routes dynamically calculated from a connected walking network, live GPS guidance, an administrator console, offline public reads, and version-controlled campus data.
 
 **Key Improvement**: Recorded walking paths are transformed into a connected graph. One recording of `Library → Department → Playground → Canteen` automatically enables routes between all connected buildings — `Library → Canteen`, `Canteen → Library`, `Department → Canteen`, `Playground → Library` — without requiring separate recordings for each combination.

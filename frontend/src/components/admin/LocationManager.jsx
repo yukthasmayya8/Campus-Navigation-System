@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  adminLocationsAll, createLocation, updateLocation, deactivateLocation, reactivateLocation,
+  adminLocationsAll, createLocation, updateLocation, deactivateLocation, reactivateLocation, trashLocation,
   uploadImage, errorMessage,
 } from '../../api.js';
 import { LocationPicker } from '../MapView.jsx';
 import HistoryPanel from './HistoryPanel.jsx';
 import { useLocationCapture } from '../../hooks/useLocationCapture.js';
 import { useFieldSurvey } from '../../hooks/useFieldSurvey.js';
-import { formatFixCoordinates, validateCoordinateInput, SURVEY_LIMITS } from '../../lib/geolocation.js';
+import { formatFixCoordinates, normalisePosition, secureContextAllowed, validateCoordinateInput, SURVEY_LIMITS } from '../../lib/geolocation.js';
 import { compareSurveySessions } from '../../lib/survey.js';
 import { haversine } from '../../lib/geo.js';
 
@@ -35,9 +35,12 @@ export default function LocationManager({ user, onChange }) {
   const [surveySessions, setSurveySessions] = useState([]);
   const [surveyComparison, setSurveyComparison] = useState(null);
   const [movedFromSurveyM, setMovedFromSurveyM] = useState(null);
+  const [liveFix, setLiveFix] = useState(null);
+  const [liveGpsMessage, setLiveGpsMessage] = useState('');
   const gps = useLocationCapture();
   const survey = useFieldSurvey();
   const fileRef = useRef(null);
+  const autoCoordinateAssigned = useRef(false);
 
   async function load() {
     setLoading(true); setErr('');
@@ -47,11 +50,60 @@ export default function LocationManager({ user, onChange }) {
   }
   useEffect(() => { load(); }, []);
 
+  useEffect(() => {
+    if (editing === null) {
+      setLiveFix(null);
+      setLiveGpsMessage('');
+      return undefined;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation || !secureContextAllowed()) {
+      setLiveGpsMessage('Live GPS needs location permission and a secure HTTPS connection. You can still enter coordinates or place the pin manually.');
+      return undefined;
+    }
+    let active = true;
+    let watchId;
+    setLiveGpsMessage('Detecting your current position…');
+    try {
+      watchId = navigator.geolocation.watchPosition(
+        (position) => {
+          if (!active) return;
+          const fix = normalisePosition(position);
+          setLiveFix(fix);
+          setLiveGpsMessage(`Live device position · ±${Number.isFinite(fix.accuracy) ? Math.round(fix.accuracy) : '?'} m`);
+          if (editing === 'new' && !autoCoordinateAssigned.current && form.latitude === '' && form.longitude === ''
+            && Number.isFinite(fix.accuracy) && fix.accuracy <= 30
+            && Date.now() - fix.timestamp <= 15000) {
+            const coords = formatFixCoordinates(fix);
+            autoCoordinateAssigned.current = true;
+            setForm((current) => ({ ...current, ...coords }));
+            setGpsMeta({ source: 'gps', accuracy: fix.accuracy, timestamp: fix.timestamp, quality: fix.accuracy <= 20 ? 'good' : 'acceptable' });
+            setMsg('Current GPS coordinates filled automatically. Check the live marker and accuracy circle before saving.');
+          }
+        },
+        (error) => {
+          if (!active) return;
+          setLiveGpsMessage(error.code === 1
+            ? 'Location permission denied. Allow location access to show your live position on the map.'
+            : error.code === 2 ? 'Current position is unavailable. You can still place the pin manually.'
+              : 'GPS timed out while finding your position. Waiting for another fix.');
+        },
+        { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
+      );
+    } catch {
+      setLiveGpsMessage('Could not start live GPS. You can still place the pin manually.');
+    }
+    return () => {
+      active = false;
+      if (watchId !== undefined) navigator.geolocation.clearWatch(watchId);
+    };
+  }, [editing, form.latitude, form.longitude]);
+
   const setF = (k) => (e) => {
     const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
     setForm((f) => ({ ...f, [k]: value }));
     // A hand-edited coordinate is no longer the captured fix, so hide GPS accuracy metadata.
     if (k === 'latitude' || k === 'longitude') {
+      autoCoordinateAssigned.current = true;
       setGpsMeta(NO_FIX_META); setSurveyMeta(NO_SURVEY);
       setSurveySessions([]); setSurveyComparison(null); setMovedFromSurveyM(null);
     }
@@ -72,6 +124,7 @@ export default function LocationManager({ user, onChange }) {
     setGpsMeta(NO_FIX_META);
     setSurveyMeta(NO_SURVEY);
     setSurveySessions([]); setSurveyComparison(null); setMovedFromSurveyM(null);
+    autoCoordinateAssigned.current = false;
     setEditing('new'); setForm(EMPTY); setErr(''); setMsg('');
   }
 
@@ -89,6 +142,7 @@ export default function LocationManager({ user, onChange }) {
     });
     setSurveySessions(Array.isArray(loc.surveySessions) ? loc.surveySessions : []);
     setSurveyComparison(null); setMovedFromSurveyM(null);
+    autoCoordinateAssigned.current = true;
     setEditing(loc);
     setForm({
       name: loc.name, description: loc.description || '',
@@ -103,6 +157,7 @@ export default function LocationManager({ user, onChange }) {
     const result = await gps.capture();
     if (!result) return;
     const coords = formatFixCoordinates(result.fix);
+    autoCoordinateAssigned.current = true;
     setForm((f) => ({ ...f, latitude: coords.latitude, longitude: coords.longitude }));
     setGpsMeta({ source: 'gps', accuracy: result.fix.accuracy, timestamp: result.fix.timestamp, quality: result.quality });
     setMsg(result.warning || `GPS fix captured (±${Math.round(result.fix.accuracy)} m). Review the map pin before saving.`);
@@ -113,6 +168,7 @@ export default function LocationManager({ user, onChange }) {
     const result = await survey.survey();
     if (!result) return;
     const coords = formatFixCoordinates({ latitude: result.latitude, longitude: result.longitude });
+    autoCoordinateAssigned.current = true;
     setForm((f) => ({ ...f, latitude: coords.latitude, longitude: coords.longitude }));
     setGpsMeta(NO_FIX_META);
     setMovedFromSurveyM(null);
@@ -195,6 +251,17 @@ export default function LocationManager({ user, onChange }) {
     } catch (ex) { setErr(errorMessage(ex)); } finally { setBusy(false); }
   }
 
+  async function moveLocationToTrash(loc) {
+    if (!window.confirm(`Move “${loc.name}” to Trash? Related routes will be unavailable until the location is restored. It can be restored for 60 days.`)) return;
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      await trashLocation(loc.locationId, loc.versionNumber);
+      setMsg(`“${loc.name}” and its related routes were moved to Trash for 60 days.`);
+      await load();
+      onChange?.();
+    } catch (ex) { setErr(errorMessage(ex)); } finally { setBusy(false); }
+  }
+
   const filtered = locations.filter((l) => {
     const q = filter.trim().toLowerCase();
     return (!q || l.name.toLowerCase().includes(q)) && (statusFilter === 'all' || l.status === statusFilter);
@@ -255,6 +322,7 @@ export default function LocationManager({ user, onChange }) {
                       <button type="button" className={loc.status === 'active' ? 'danger' : 'secondary'} onClick={() => toggleStatus(loc)} disabled={busy}>
                         {loc.status === 'active' ? 'Deactivate' : 'Reactivate'}
                       </button>
+                      <button type="button" className="danger" onClick={() => moveLocationToTrash(loc)} disabled={busy}>Move to Trash</button>
                       <button type="button" onClick={() => setHistory(loc)}>History</button>
                     </div>
                   </td>
@@ -369,7 +437,9 @@ export default function LocationManager({ user, onChange }) {
               <div className="muted" style={{ fontSize: 12 }}>Manual fallback: enter values or tap/drag the map pin. This is allowed when GPS is weak, but it is a manual choice rather than a device claim.</div>
               <LocationPicker
                 value={pickerValue}
+                currentPosition={liveFix}
                 onChange={(v) => {
+                  autoCoordinateAssigned.current = true;
                   const moved = surveyMeta.surveyedAt && Number.isFinite(Number(form.latitude)) && Number.isFinite(Number(form.longitude))
                     ? haversine(
                       { latitude: Number(form.latitude), longitude: Number(form.longitude) },
@@ -384,6 +454,7 @@ export default function LocationManager({ user, onChange }) {
                 accuracyM={gpsMeta.source === 'gps' && gps.fix ? gps.fix.accuracy : null}
                 height={230}
               />
+              {liveGpsMessage && <div className="muted" role="status" style={{ fontSize: 12, marginTop: -4 }}>{liveGpsMessage}</div>}
               <label>Building photo URL
                 <input value={form.imageUrl} onChange={setF('imageUrl')} placeholder="https://… or upload below" />
               </label>
@@ -391,7 +462,7 @@ export default function LocationManager({ user, onChange }) {
               <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}>
                 {uploading ? '⏳ Uploading…' : '📷 Upload photo (compressed automatically)'}
               </button>
-              {form.imageUrl && <img src={form.imageUrl} alt="Location preview" style={{ width: '100%', height: 130, objectFit: 'cover', borderRadius: 12 }} onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
+              {form.imageUrl && <img src={form.imageUrl} alt="Location preview" style={{ width: '100%', maxHeight: 280, objectFit: 'contain', background: 'var(--surface-alt)', borderRadius: 12 }} onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
 
               <label className="checkline">
                 <input type="checkbox" checked={form.confirmNearby} onChange={setF('confirmNearby')} />

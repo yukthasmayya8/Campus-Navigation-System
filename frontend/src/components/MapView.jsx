@@ -307,12 +307,14 @@ export default function MapView({
     </div>
   );
 }
-export function LocationPicker({ value, onChange, others = [], accuracyM = null, height = 230 }) {
+export function LocationPicker({ value, onChange, others = [], accuracyM = null, currentPosition = null, height = 230 }) {
   const el = useRef(null);
   const map = useRef(null);
   const baseLayer = useRef(null);
   const marker = useRef(null);
   const accuracyCircle = useRef(null);
+  const currentMarker = useRef(null);
+  const currentAccuracyCircle = useRef(null);
   const othersLayer = useRef(null);
   const [ready, setReady] = useState(false);
   const [mapType, setMapType] = useState('satellite');
@@ -337,7 +339,10 @@ export function LocationPicker({ value, onChange, others = [], accuracyM = null,
       }
       onChange?.({ lat, lng });
     });
-    return () => { m.remove(); map.current = null; marker.current = null; accuracyCircle.current = null; othersLayer.current = null; };
+    return () => {
+      m.remove(); map.current = null; marker.current = null; accuracyCircle.current = null;
+      currentMarker.current = null; currentAccuracyCircle.current = null; othersLayer.current = null;
+    };
   }, []);
 
   useEffect(() => {
@@ -371,6 +376,31 @@ export function LocationPicker({ value, onChange, others = [], accuracyM = null,
     // Keep the pin centred when a fresh GPS capture replaces the previous coordinate.
     map.current.panTo(ll);
   }, [ready, value, accuracyM, onChange]);
+
+  useEffect(() => {
+    if (!ready || !map.current) return;
+    if (!currentPosition || !Number.isFinite(currentPosition.latitude) || !Number.isFinite(currentPosition.longitude)) {
+      if (currentMarker.current) { map.current.removeLayer(currentMarker.current); currentMarker.current = null; }
+      if (currentAccuracyCircle.current) { map.current.removeLayer(currentAccuracyCircle.current); currentAccuracyCircle.current = null; }
+      return;
+    }
+    const ll = [currentPosition.latitude, currentPosition.longitude];
+    if (!currentMarker.current) {
+      currentMarker.current = L.circleMarker(ll, {
+        radius: 8, color: '#fff', weight: 2, fillColor: '#188038', fillOpacity: 1,
+      }).bindTooltip('Live device location', { direction: 'top' }).addTo(map.current);
+    } else currentMarker.current.setLatLng(ll);
+    if (Number.isFinite(currentPosition.accuracy) && currentPosition.accuracy > 0) {
+      if (currentAccuracyCircle.current) {
+        currentAccuracyCircle.current.setLatLng(ll);
+        currentAccuracyCircle.current.setRadius(currentPosition.accuracy);
+      } else {
+        currentAccuracyCircle.current = L.circle(ll, {
+          radius: currentPosition.accuracy, color: '#188038', weight: 1, fillOpacity: 0.06,
+        }).addTo(map.current);
+      }
+    }
+  }, [ready, currentPosition]);
 
   useEffect(() => {
     if (!ready || !map.current || !baseLayer.current) return;

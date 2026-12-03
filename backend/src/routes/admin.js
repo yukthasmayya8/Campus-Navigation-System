@@ -12,12 +12,32 @@ const suggestions = require('../services/locationSuggestions');
 const users = require('../services/users');
 const { buildWalkingGraphFromPublished } = require('../services/routes');
 const { saveImage } = require('../services/storage');
+const trash = require('../services/trash');
 
 const { z, id } = S;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxImageBytes, files: 1 } });
 const versionParam = z.coerce.number().int().min(1);
 
 /* ===== Locations (Admin + Super Admin) ===== */
+router.get('/trash', requireAdmin, asyncHandler(async (req, res) => {
+  const [locationItems, routeData] = await Promise.all([
+    locations.listTrash(),
+    routes.listAdmin({ limit: 500, offset: 0, trash: true }),
+  ]);
+  res.json({
+    retentionDays: trash.RETENTION_DAYS,
+    locations: locationItems,
+    routes: routeData.items.map((item) => ({
+      ...item,
+      expiresAt: new Date(new Date(item.deletedAt).getTime() + trash.RETENTION_DAYS * 86400000).toISOString(),
+    })),
+  });
+}));
+router.post('/trash/locations/:id/restore', requireAdmin, asyncHandler(async (req, res) =>
+  res.json(await locations.restoreFromTrash(req.user, id.parse(req.params.id)))));
+router.post('/trash/routes/:id/restore', requireAdmin, asyncHandler(async (req, res) =>
+  res.json(await routes.restoreFromTrash(req.user, id.parse(req.params.id)))));
+
 router.get('/locations', requireAdmin, asyncHandler(async (req, res) => {
   const q = z.object({ status: z.enum(['active', 'inactive']).optional(), q: z.string().max(100).optional() }).parse(req.query);
   res.json({ items: await locations.listAll(q) });
@@ -35,6 +55,8 @@ router.post('/locations/:id/deactivate', requireAdmin, asyncHandler(async (req, 
   res.json(await locations.setStatus(req.user, id.parse(req.params.id), S.expected.parse(req.body).expectedVersion, 'inactive'))));
 router.post('/locations/:id/reactivate', requireAdmin, asyncHandler(async (req, res) =>
   res.json(await locations.setStatus(req.user, id.parse(req.params.id), S.expected.parse(req.body).expectedVersion, 'active'))));
+router.delete('/locations/:id', requireAdmin, asyncHandler(async (req, res) =>
+  res.json(await locations.moveToTrash(req.user, id.parse(req.params.id), S.expected.parse(req.body).expectedVersion))));
 
 router.post('/uploads/image', requireAdmin, upload.single('image'), asyncHandler(async (req, res) => {
   if (!req.file) throw badRequest('Send the image as multipart field "image"');
@@ -100,8 +122,10 @@ for (const kind of ['publish', 'deactivate', 'reactivate']) {
     return res.json(await routes.changeStatus(req.user, routeId, S.expected.parse(req.body).expectedVersion, kind));
   }));
 }
+router.post('/routes/:id/trash', requireAdmin, asyncHandler(async (req, res) =>
+  res.json(await routes.moveToTrash(req.user, id.parse(req.params.id), S.expected.parse(req.body).expectedVersion))));
 router.delete('/routes/:id', requireAdmin, asyncHandler(async (req, res) =>
-  res.json(await routes.discardDraft(req.user, id.parse(req.params.id))))); // drafts only
+  res.json(await routes.discardDraft(req.user, id.parse(req.params.id)))));
 
 router.get('/routes/:id/versions', requireAdmin, asyncHandler(async (req, res) => {
   const p = S.pagination.parse(req.query);
