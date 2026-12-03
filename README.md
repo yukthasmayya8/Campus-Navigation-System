@@ -37,8 +37,6 @@ Items in Trash are retained for 60 days, after which they are permanently remove
 
 Developed as a campus-focused technical project for Shri Madhwa Vadiraja Institute of Technology and Management (SMVITM), Bantakal.
 
-**Status:** Release candidate; pending review.
-
 [![Backend](https://img.shields.io/badge/Backend-Render-46E3B7)](https://campus-navigation-system-5bj3.onrender.com/api/health)
 [![Frontend](https://img.shields.io/badge/Frontend-Netlify-black)](https://campus-navigation-system-smvitm.netlify.app)
 [![Database](https://img.shields.io/badge/Database-Neon%20+%20PostGIS-00A6FF)](https://neon.com/)
