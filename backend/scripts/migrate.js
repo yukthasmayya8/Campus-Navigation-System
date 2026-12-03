@@ -15,42 +15,27 @@ const db = require('../src/db');
     console.log('Schema applied. PostGIS', rows[0].v);
 
     // Idempotent superadmin provisioning for production deploys (Render runs `npm run migrate`).
-    const saEmail = (process.env.SUPERADMIN_EMAIL || 'admin@smvitm.ac.in').trim().toLowerCase();
-    const saPassword = process.env.SUPERADMIN_TEMP_PASSWORD || process.env.SUPERADMIN_PASSWORD || 'SMVITMAdmin@2024';
+    // No built-in fallback password is ever used: a deployment must provide one through
+    // SUPERADMIN_TEMP_PASSWORD / SUPERADMIN_PASSWORD (Render generates a random value).
+    const saEmail = (process.env.SUPERADMIN_EMAIL || '').trim().toLowerCase();
+    const saPassword = process.env.SUPERADMIN_TEMP_PASSWORD || process.env.SUPERADMIN_PASSWORD || '';
     const saName = process.env.SUPERADMIN_NAME || 'Super Admin';
-    const forceChange = Boolean(process.env.SUPERADMIN_EMAIL || process.env.SUPERADMIN_TEMP_PASSWORD || process.env.SUPERADMIN_PASSWORD);
     if (saEmail && saPassword) {
       if (saPassword.length < 10) throw new Error('SUPERADMIN password must be at least 10 characters');
       const existing = await client.query(`SELECT 1 FROM users u JOIN roles r USING (role_id) WHERE r.role_name='super_admin' LIMIT 1`);
       if (existing.rows[0]) {
-        console.log('A Super Admin already exists; nothing to do.');
+        console.log('A Super Admin already exists; account and password left unchanged.');
       } else {
         await client.query('BEGIN');
         await client.query(
-          `INSERT INTO users (name,email,password_hash,role_id,force_password_change) VALUES ($1,$2,$3,2,$4)`,
-          [saName, saEmail, await bcrypt.hash(saPassword, 12), forceChange],
+          `INSERT INTO users (name,email,password_hash,role_id,force_password_change) VALUES ($1,$2,$3,2,TRUE)`,
+          [saName, saEmail, await bcrypt.hash(saPassword, 12)],
         );
         await client.query('COMMIT');
-        console.log(`Super Admin created: ${saEmail}${forceChange ? ' (password change is forced on first login)' : ''}`);
+        console.log(`Super Admin created: ${saEmail} (password change is forced on first login)`);
       }
     } else {
-      console.log('No superadmin credentials available; skipping superadmin seed.');
-    }
-
-    // Ensure a dedicated Super Admin account with known demo credentials.
-    const dedicatedEmail = 'superadmin@smvitm.ac.in';
-    const dedicatedPw = 'SMVITMAdmin@2024';
-    const dedicatedExists = await client.query(`SELECT 1 FROM users WHERE email=$1`, [dedicatedEmail]);
-    if (!dedicatedExists.rows[0]) {
-      await client.query('BEGIN');
-      await client.query(
-        `INSERT INTO users (name,email,password_hash,role_id,account_status,force_password_change) VALUES ($1,$2,$3,2,'active',false)`,
-        ['SMVITM Super Admin', dedicatedEmail, await bcrypt.hash(dedicatedPw, 12)],
-      );
-      await client.query('COMMIT');
-      console.log(`Dedicated Super Admin created: ${dedicatedEmail} / ${dedicatedPw}`);
-    } else {
-      console.log(`Dedicated Super Admin already exists: ${dedicatedEmail}`);
+      console.log('No SUPERADMIN_EMAIL/SUPERADMIN_PASSWORD provided; skipping superadmin seed. Existing accounts are untouched.');
     }
 
     // Seed baseline campus data only when the database is empty, so production edits are preserved.

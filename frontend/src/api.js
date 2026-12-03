@@ -147,6 +147,7 @@ export const createLocation = (body) => api('/admin/locations', { method: 'POST'
 export const updateLocation = (id, body) => api(`/admin/locations/${id}`, { method: 'PUT', body });
 export const deactivateLocation = (id, expectedVersion) => api(`/admin/locations/${id}/deactivate`, { method: 'POST', body: { expectedVersion } });
 export const reactivateLocation = (id, expectedVersion) => api(`/admin/locations/${id}/reactivate`, { method: 'POST', body: { expectedVersion } });
+export const deleteLocation = (id, expectedVersion) => api(`/admin/locations/${id}`, { method: 'DELETE', body: { expectedVersion } });
 export const nearbyLocations = (lat, lng) => api(`/admin/locations/nearby${qs({ lat, lng })}`);
 export const adminLocationSuggestions = (params = {}) => api(`/admin/location-suggestions${qs(params)}`).then((d) => d.items ? d : d);
 export const getLocationSuggestion = (id) => api(`/admin/location-suggestions/${id}`);
@@ -214,6 +215,13 @@ export const publishRoute = (id, expectedVersion, acknowledgeGaps = false) => ap
 export const deactivateRoute = (id, expectedVersion) => api(`/admin/routes/${id}/deactivate`, { method: 'POST', body: { expectedVersion } });
 export const reactivateRoute = (id, expectedVersion) => api(`/admin/routes/${id}/reactivate`, { method: 'POST', body: { expectedVersion } });
 export const discardRoute = (id) => api(`/admin/routes/${id}`, { method: 'DELETE' });
+export const deleteRoute = (id, expectedVersion) => api(`/admin/routes/${id}`, { method: 'DELETE', body: { expectedVersion } });
+export const approveRoute = (id, expectedVersion, acknowledgeGaps = false) => api(`/admin/routes/${id}/approve`, { method: 'POST', body: { expectedVersion, acknowledgeGaps } });
+
+/* ── Trash (Super Admin restore / permanent delete) ───────────────────────── */
+export const getTrash = () => api('/admin/trash');
+export const restoreTrash = (type, id) => api(`/admin/trash/${type === 'route' ? 'routes' : 'locations'}/${id}/restore`, { method: 'POST' });
+export const purgeTrash = (type, id) => api(`/admin/trash/${type === 'route' ? 'routes' : 'locations'}/${id}`, { method: 'DELETE' });
 
 /* ── Admin: version history ───────────────────────────────────────────────── */
 const historyBase = (type, id) => `/admin/${type === 'route' ? 'routes' : 'locations'}/${id}/versions`;

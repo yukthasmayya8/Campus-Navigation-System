@@ -4,6 +4,19 @@ const isFiniteNum = (n) => typeof n === 'number' && Number.isFinite(n);
 const validLat = (n) => isFiniteNum(n) && n >= -90 && n <= 90;
 const validLng = (n) => isFiniteNum(n) && n >= -180 && n <= 180;
 
+const R = 6371008.8;
+const rad = (d) => (d * Math.PI) / 180;
+
+/** Great-circle distance in metres between {lat,lng} or {latitude,longitude} points. */
+function haversine(a, b) {
+  const aLat = a.latitude ?? a.lat; const aLng = a.longitude ?? a.lng;
+  const bLat = b.latitude ?? b.lat; const bLng = b.longitude ?? b.lng;
+  if (![aLat, aLng, bLat, bLng].every(isFiniteNum)) return Infinity;
+  const dLat = rad(bLat - aLat), dLng = rad(bLng - aLng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
 /** Escape LIKE wildcards so user input is matched literally. */
 const escapeLike = (s) => String(s).replace(/[\\%_]/g, (c) => '\\' + c);
 
@@ -51,4 +64,4 @@ function diffSnapshots(a, b) {
   return changes;
 }
 
-module.exports = { validLat, validLng, escapeLike, reverseRoute, compareRoutes, diffSnapshots };
+module.exports = { validLat, validLng, escapeLike, reverseRoute, compareRoutes, diffSnapshots, haversine };

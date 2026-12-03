@@ -85,18 +85,18 @@ async function approve(user, id, { confirmNearby = false } = {}) {
     const { rows: nearbyRows } = await c.query(
       `SELECT location_id, name, round(ST_Distance(geom, p.g)::numeric, 1)::float AS distance_m
          FROM locations, (SELECT ST_SetSRID(ST_MakePoint($2,$1),4326)::geography AS g) p
-        WHERE status='active' AND ST_DWithin(geom, p.g, $3) ORDER BY distance_m LIMIT 5`,
+        WHERE status='active' AND deleted_at IS NULL AND ST_DWithin(geom, p.g, $3) ORDER BY distance_m LIMIT 5`,
       [suggestion.latitude, suggestion.longitude, 15]);
     if (nearbyRows.length && !confirmNearby) {
       throw conflict('An active location is nearby. Confirm to approve anyway.', { nearby: nearbyRows.map((r) => ({ locationId: r.location_id, name: r.name, distanceMeters: r.distance_m })) }, 'NEARBY_LOCATION');
     }
 
     const { rows } = await c.query(
-      `INSERT INTO locations (name, description, latitude, longitude, image_url)
-       VALUES ($1,$2,$3,$4,$5) RETURNING location_id, name, description, latitude, longitude, image_url, status, version_number, created_at, updated_at`,
-      [suggestion.name, suggestion.description || '', suggestion.latitude, suggestion.longitude, null]);
+      `INSERT INTO locations (name, description, category, latitude, longitude, image_url)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING location_id, name, description, category, latitude, longitude, image_url, status, version_number, created_at, updated_at`,
+      [suggestion.name, suggestion.description || '', suggestion.category || 'Other', suggestion.latitude, suggestion.longitude, null]);
     const location = rows[0];
-    const snap = { locationId: location.location_id, name: location.name, description: location.description, latitude: location.latitude, longitude: location.longitude, imageUrl: location.image_url, status: location.status };
+    const snap = { locationId: location.location_id, name: location.name, description: location.description, category: location.category, latitude: location.latitude, longitude: location.longitude, imageUrl: location.image_url, status: location.status };
     await writeLocationVersion(c, snap, location.version_number, user.id, 'Location approved from user suggestion');
     await writeAudit(c, { userId: user.id, action: 'location.create', entityType: 'location', entityId: location.location_id, next: snap });
 

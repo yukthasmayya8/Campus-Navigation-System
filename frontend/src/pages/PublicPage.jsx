@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import MapView from '../components/MapView.jsx';
 import { LocationPicker } from '../components/MapView.jsx';
 import GpsDiagnosticsPanel from '../components/GpsDiagnosticsPanel.jsx';
@@ -48,6 +48,7 @@ const formatFixLine = (fix) => {
 };
 
 export default function PublicPage() {
+  const nav = useNavigate();
   // Public data and panel state.
   const [locations, setLocations] = useState([]);
   const [detailsId, setDetailsId] = useState(null);
@@ -659,8 +660,8 @@ export default function PublicPage() {
       const data = await getRoutes(startSel.id, destSel.id);
       if (seq !== reqSeq.current) return;
       // Recorded routes take priority; fall back to graph route if available.
-      let displayedRoutes = data.items || [];
-      let graphRoute = data.graphRoute;
+      let displayedRoutes = Array.isArray(data.items) ? data.items : (data.items?.items || []);
+      let graphRoute = data.graphRoute || data.items?.graphRoute;
 
       // If no recorded routes but a graph route exists, use it as a pseudo-route.
       if (!displayedRoutes.length && graphRoute) {
@@ -684,6 +685,7 @@ export default function PublicPage() {
         setRouteMsg(data.message || (data.offline ? 'Showing verified routes saved on this device (offline).' : ''));
       }
 
+      setRoutes(displayedRoutes);
       try {
         const url = new URL(window.location.href);
         url.searchParams.set('from', String(startSel.id));
@@ -766,8 +768,8 @@ export default function PublicPage() {
   // stairs. NULL means "not verified" and is never treated as "no stairs".
   const visibleRoutes = avoidStairs ? sortedRoutes.filter((r) => r.hasStairs !== true) : sortedRoutes;
   const stairsFilteredCount = sortedRoutes.length - visibleRoutes.length;
-  const categories = ['All', ...Array.from(new Set(locations.map(inferCategory))).sort()];
-  const visible = locations.filter((l) => category === 'All' || inferCategory(l) === category);
+  const categories = ['All', ...Array.from(new Set(locations.map((l) => l.category || inferCategory(l)))).sort()];
+  const visible = locations.filter((l) => category === 'All' || (l.category || inferCategory(l)) === category);
   const detailsOpen = detailsId != null;
   // These remain separate: the suggestion describes where the device is; only the
   // user's explicit choice (`startSel`) is used as a building-to-building source.
@@ -794,7 +796,7 @@ export default function PublicPage() {
             <p>Search any campus building, compare verified walking routes and follow live GPS — no login needed.</p>
             <div className="hero-actions">
               <button type="button" className="hero-main" onClick={() => { setLanded(true); setSheet('half'); }}>Plan a walk</button>
-              <button type="button" onClick={() => { setLanded(true); setSheet('full'); }}>Browse buildings</button>
+              <button type="button" onClick={() => nav('/buildings')}>Browse buildings</button>
             </div>
             <small>Outdoor building-to-building routes recorded by campus administrators.</small>
           </div>
@@ -934,11 +936,11 @@ export default function PublicPage() {
             </button>
 
             {destSel && (
-              <button type="button" onClick={routeFromMyLocation} style={{ width: 'auto' }} disabled={locatingMe || !graph}>
+              <button type="button" onClick={routeFromMyLocation} style={{ width: 'auto' }} disabled={locatingMe || allRoutes.length === 0}>
                 📍 Route from my current location
               </button>
             )}
-            {destSel && !graph && (
+            {destSel && allRoutes.length === 0 && (
               <p className="muted" style={{ fontSize: 12 }}>Route-from-GPS needs published route data. Connect once to download it.</p>
             )}
 
@@ -976,9 +978,9 @@ export default function PublicPage() {
                 )}
                 <div className="building-list">
                   {visible.map((l) => (
-                    <button key={l.locationId} type="button" className="building-card" onClick={() => chooseDestination(l)}>
+                    <button key={l.locationId} type="button" className="building-card" onClick={() => { setDetailsId(l.locationId); setSheet('half'); }}>
                       <b>{l.name}</b>
-                      <span>{inferCategory(l)}{l.description ? ` · ${l.description.slice(0, 80)}${l.description.length > 80 ? '…' : ''}` : ''}</span>
+                      <span>{l.category || inferCategory(l)}{l.description ? ` · ${l.description.slice(0, 80)}${l.description.length > 80 ? '…' : ''}` : ''}</span>
                     </button>
                   ))}
                 </div>
@@ -1276,7 +1278,7 @@ export default function PublicPage() {
           onLocateMe={useMyLocation}
           onSelectLocation={(l) => { setDetailsId(l.locationId); setLanded(true); setSheet('half'); }}
           showMyLocation={false}
-          defaultMapType="drone"
+          defaultMapType="satellite"
         />
         {firstTip && (
           <div className="first-tip-card">

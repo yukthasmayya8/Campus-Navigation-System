@@ -31,6 +31,7 @@ const surveySessions = z.array(z.object({
 
 const locationCreate = z.object({
   name, description: z.string().trim().max(4000).default(''),
+  category: z.string().trim().min(1).max(60).default('Other'),
   latitude: lat, longitude: lng, imageUrl: imageUrl.optional(),
   confirmNearby: z.boolean().optional(), // admin acknowledges the nearby-duplicate warning
   surveyAccuracy: z.number().finite().min(0).max(100000).nullable().optional(),
@@ -43,6 +44,7 @@ const locationCreate = z.object({
 const locationUpdate = z.object({
   expectedVersion: version,
   name: name.optional(), description: z.string().trim().max(4000).optional(),
+  category: z.string().trim().min(1).max(60).optional(),
   latitude: lat.optional(), longitude: lng.optional(), imageUrl: imageUrl.optional(),
   confirmNearby: z.boolean().optional(),
   surveyAccuracy: z.number().finite().min(0).max(100000).nullable().optional(),

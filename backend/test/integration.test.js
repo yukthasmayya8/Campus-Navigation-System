@@ -30,6 +30,8 @@ if (!isCi && dbName(TEST_DB) === dbName(originalDb)) {
   process.exit(0);
 }
 process.env.DATABASE_URL = TEST_DB;
+// The suite logs in many times from one IP; raise the throttle for this run only.
+process.env.LOGIN_RATE_LIMIT_MAX = process.env.LOGIN_RATE_LIMIT_MAX || '1000';
 
 // Lazy-require AFTER patching the env so the pool connects to the test DB.
 const { getPool, close } = require('../src/db');
@@ -567,4 +569,203 @@ test('POST /admin/routes/:id/restore – regular admin gets 403', async () => {
     }
     await c2.query('DELETE FROM users WHERE user_id=$1', [userId]);
   } finally { c2.release(); }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 7. Building category is a real stored column
+// ═══════════════════════════════════════════════════════════════════════════
+test('POST /admin/locations – stores category and exposes it publicly, filtering by category', async () => {
+  const pool = getPool(); const c = await pool.connect();
+  let userId, locId;
+  try {
+    await c.query('BEGIN');
+    userId = await seedUser(c, { name: 'CatAdmin', email: 'catadmin@test.local', password: 'Cat1Admin!', role: 'admin' });
+    await c.query('COMMIT');
+  } finally { c.release(); }
+
+  const cookie = await loginCookie('catadmin@test.local', 'Cat1Admin!');
+
+  try {
+    const created = await req('POST', '/admin/locations', {
+      cookie,
+      body: { name: 'Category Test Library', description: 'Books', category: 'Library', latitude: 13.3410, longitude: 74.7930 },
+    });
+    assert.strictEqual(created.status, 201, JSON.stringify(created.data));
+    locId = created.data.locationId;
+    assert.strictEqual(created.data.category, 'Library');
+
+    const list = await req('GET', '/locations');
+    assert.strictEqual(list.status, 200);
+    const item = list.data.items.find((l) => l.locationId === locId);
+    assert.ok(item, 'Location missing from public list');
+    assert.strictEqual(item.category, 'Library', 'Category not exposed publicly');
+
+    // Admin category filter returns the record.
+    const filtered = await req('GET', '/admin/locations?category=Library', { cookie });
+    assert.strictEqual(filtered.status, 200);
+    assert.ok(filtered.data.items.some((l) => l.locationId === locId));
+
+    const detail = await req('GET', `/locations/${locId}`);
+    assert.strictEqual(detail.status, 200);
+    assert.strictEqual(detail.data.category, 'Library');
+  } finally {
+    const c2 = await pool.connect();
+    try {
+      if (locId) {
+        await c2.query('DELETE FROM location_versions WHERE location_id=$1', [locId]);
+        await c2.query(`DELETE FROM audit_logs WHERE entity_id=$1 AND entity_type='location'`, [locId]);
+        await c2.query('DELETE FROM locations WHERE location_id=$1', [locId]);
+      }
+      await c2.query('DELETE FROM users WHERE user_id=$1', [userId]);
+    } finally { c2.release(); }
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 8. Soft delete → trash → restore → permanent delete (Super Admin)
+// ═══════════════════════════════════════════════════════════════════════════
+test('Location soft delete hides it from the public, trash restore and purge are Super Admin only', async () => {
+  const pool = getPool(); const c = await pool.connect();
+  let adminId, saId, locId;
+  try {
+    await c.query('BEGIN');
+    adminId = await seedUser(c, { name: 'TrashAdmin', email: 'trashadmin@test.local', password: 'Trash1Admin!', role: 'admin' });
+    saId = await seedUser(c, { name: 'TrashSuper', email: 'trashsuper@test.local', password: 'Trash1Super!', role: 'super_admin' });
+    await c.query('COMMIT');
+  } finally { c.release(); }
+
+  const adminCookie = await loginCookie('trashadmin@test.local', 'Trash1Admin!');
+  const saCookie = await loginCookie('trashsuper@test.local', 'Trash1Super!');
+
+  try {
+    const created = await req('POST', '/admin/locations', {
+      cookie: adminCookie,
+      body: { name: 'Trash Test Building', description: 'Temporary', category: 'Other', latitude: 13.3420, longitude: 74.7940 },
+    });
+    assert.strictEqual(created.status, 201, JSON.stringify(created.data));
+    locId = created.data.locationId;
+    let version = created.data.versionNumber;
+
+    // Soft delete.
+    const del = await req('DELETE', `/admin/locations/${locId}`, { cookie: adminCookie, body: { expectedVersion: version } });
+    assert.strictEqual(del.status, 200, JSON.stringify(del.data));
+    assert.ok(del.data.deletedAt, 'deletedAt not set');
+    version = del.data.versionNumber;
+
+    // Hidden publicly.
+    const publicList = await req('GET', '/locations');
+    assert.ok(!publicList.data.items.some((l) => l.locationId === locId), 'Deleted location is still public');
+    assert.strictEqual((await req('GET', `/locations/${locId}`)).status, 404);
+
+    // Visible in trash.
+    const trash = await req('GET', '/admin/trash', { cookie: adminCookie });
+    assert.strictEqual(trash.status, 200);
+    assert.ok(trash.data.locations.some((l) => l.locationId === locId), 'Location missing from trash');
+    assert.ok(trash.data.retentionDays >= 30, 'Retention window not reported');
+
+    // Regular admin cannot restore or purge.
+    assert.strictEqual((await req('POST', `/admin/trash/locations/${locId}/restore`, { cookie: adminCookie })).status, 403);
+    assert.strictEqual((await req('DELETE', `/admin/trash/locations/${locId}`, { cookie: adminCookie })).status, 403);
+    // A Super Admin can permanently delete a trashed location.
+    assert.strictEqual((await req('DELETE', `/admin/trash/locations/${locId}`, { cookie: saCookie })).status, 200);
+
+    // Recreate for the restore path (the purge above already removed it).
+    const again = await req('POST', '/admin/locations', {
+      cookie: adminCookie,
+      body: { name: 'Trash Test Building 2', description: 'Temporary', category: 'Other', latitude: 13.3425, longitude: 74.7945 },
+    });
+    locId = again.data.locationId;
+    version = again.data.versionNumber;
+    const del2 = await req('DELETE', `/admin/locations/${locId}`, { cookie: adminCookie, body: { expectedVersion: version } });
+    assert.strictEqual(del2.status, 200, JSON.stringify(del2.data));
+
+    const restored = await req('POST', `/admin/trash/locations/${locId}/restore`, { cookie: saCookie });
+    assert.strictEqual(restored.status, 200, JSON.stringify(restored.data));
+    assert.strictEqual(restored.data.deletedAt, null);
+    assert.strictEqual(restored.data.status, 'active');
+    assert.strictEqual((await req('GET', `/locations/${locId}`)).status, 200);
+
+    // Cleanup: move to trash again then purge.
+    version = restored.data.versionNumber;
+    await req('DELETE', `/admin/locations/${locId}`, { cookie: adminCookie, body: { expectedVersion: version } });
+    const purged = await req('DELETE', `/admin/trash/locations/${locId}`, { cookie: saCookie });
+    assert.strictEqual(purged.status, 200, JSON.stringify(purged.data));
+    assert.strictEqual(purged.data.purged, true);
+    locId = null;
+  } finally {
+    const c2 = await pool.connect();
+    try {
+      if (locId) {
+        await c2.query(`DELETE FROM audit_logs WHERE entity_id=$1 AND entity_type='location'`, [locId]);
+        await c2.query('DELETE FROM location_versions WHERE location_id=$1', [locId]);
+        await c2.query('DELETE FROM locations WHERE location_id=$1', [locId]);
+      }
+      await c2.query(`DELETE FROM audit_logs WHERE administrator_id = ANY($1::bigint[])`, [[adminId, saId]]);
+      await c2.query('DELETE FROM users WHERE user_id = ANY($1::bigint[])', [[adminId, saId]]);
+    } finally { c2.release(); }
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 9. Route approval (Super Admin) records approval metadata
+// ═══════════════════════════════════════════════════════════════════════════
+test('POST /admin/routes/:id/approve – Super Admin approval publishes and records metadata', async () => {
+  const pool = getPool(); const c = await pool.connect();
+  let saId, adminId, srcId, dstId, routeId;
+  try {
+    await c.query('BEGIN');
+    saId = await seedUser(c, { name: 'ApproveSuper', email: 'approvesuper@test.local', password: 'Approve1Super!', role: 'super_admin' });
+    adminId = await seedUser(c, { name: 'ApproveAdmin', email: 'approveadmin@test.local', password: 'Approve1Admin!', role: 'admin' });
+    srcId = await seedLocation(c, adminId, { name: 'Approve Src', lat: 13.3430, lng: 74.7950 });
+    dstId = await seedLocation(c, adminId, { name: 'Approve Dst', lat: 13.3440, lng: 74.7960 });
+    await c.query('COMMIT');
+  } finally { c.release(); }
+
+  const saCookie = await loginCookie('approvesuper@test.local', 'Approve1Super!');
+  const adminCookie = await loginCookie('approveadmin@test.local', 'Approve1Admin!');
+
+  try {
+    const draft = await req('POST', '/admin/routes', {
+      cookie: adminCookie,
+      body: { sourceLocationId: srcId, destinationLocationId: dstId, routeName: 'Approval Test Route', directionality: 'one_way', waypointLocationIds: [] },
+    });
+    assert.strictEqual(draft.status, 201, JSON.stringify(draft.data));
+    routeId = draft.data.routeId;
+    const version = draft.data.versionNumber;
+
+    await req('POST', `/admin/routes/${routeId}/points`, {
+      cookie: adminCookie,
+      body: { points: [
+        { sequenceNumber: 1, latitude: 13.3430, longitude: 74.7950 },
+        { sequenceNumber: 2, latitude: 13.3435, longitude: 74.7955 },
+        { sequenceNumber: 3, latitude: 13.3440, longitude: 74.7960 },
+      ] },
+    });
+
+    // Regular admin cannot approve.
+    assert.strictEqual((await req('POST', `/admin/routes/${routeId}/approve`, { cookie: adminCookie, body: { expectedVersion: version } })).status, 403);
+
+    const approved = await req('POST', `/admin/routes/${routeId}/approve`, { cookie: saCookie, body: { expectedVersion: version } });
+    assert.strictEqual(approved.status, 200, JSON.stringify(approved.data));
+    assert.strictEqual(approved.data.status, 'active');
+    assert.strictEqual(approved.data.approvedBy, saId, 'approvedBy not recorded');
+    assert.ok(approved.data.approvedAt, 'approvedAt not recorded');
+  } finally {
+    const c2 = await pool.connect();
+    try {
+      if (routeId) {
+        await c2.query('DELETE FROM route_waypoints WHERE route_id=$1', [routeId]);
+        await c2.query('DELETE FROM route_points WHERE route_id=$1', [routeId]);
+        await c2.query('DELETE FROM route_versions WHERE route_id=$1', [routeId]);
+        await c2.query(`DELETE FROM audit_logs WHERE entity_id=$1 AND entity_type='route'`, [routeId]);
+        await c2.query('DELETE FROM routes WHERE route_id=$1', [routeId]);
+      }
+      for (const id of [srcId, dstId]) {
+        if (!id) continue;
+        await c2.query('DELETE FROM location_versions WHERE location_id=$1', [id]);
+        await c2.query('DELETE FROM locations WHERE location_id=$1', [id]);
+      }
+      await c2.query('DELETE FROM users WHERE user_id = ANY($1::bigint[])', [[saId, adminId]]);
+    } finally { c2.release(); }
+  }
 });

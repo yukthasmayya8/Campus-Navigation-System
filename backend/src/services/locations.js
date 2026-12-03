@@ -5,9 +5,10 @@ const { escapeLike, diffSnapshots } = require('../utils/geo');
 const { writeAudit, writeLocationVersion } = require('./audit');
 
 const toLocation = (r) => ({
-  locationId: r.location_id, name: r.name, description: r.description,
+  locationId: r.location_id, name: r.name, description: r.description, category: r.category || 'Other',
   latitude: r.latitude, longitude: r.longitude, imageUrl: r.image_url,
   status: r.status, versionNumber: r.version_number, createdAt: r.created_at, updatedAt: r.updated_at,
+  deletedAt: r.deleted_at, deletedBy: r.deleted_by,
   surveyAccuracy: r.survey_accuracy, surveyedAt: r.surveyed_at, surveyedBy: r.surveyed_by,
   surveySampleCount: r.survey_sample_count, surveyDurationSeconds: r.survey_duration_seconds,
   surveyMethod: r.survey_method, surveySessions: r.survey_sessions,
@@ -15,21 +16,21 @@ const toLocation = (r) => ({
   surveyedAccuracyM: r.survey_accuracy, sampleCount: r.survey_sample_count,
 });
 const snapshotOf = (r) => ({
-  locationId: r.location_id, name: r.name, description: r.description,
+  locationId: r.location_id, name: r.name, description: r.description, category: r.category || 'Other',
   latitude: r.latitude, longitude: r.longitude, imageUrl: r.image_url, status: r.status,
   surveyAccuracy: r.survey_accuracy, surveyedAt: r.surveyed_at, surveyedBy: r.surveyed_by,
   surveySampleCount: r.survey_sample_count, surveyDurationSeconds: r.survey_duration_seconds,
   surveyMethod: r.survey_method, surveySessions: r.survey_sessions,
 });
-const COLS = 'location_id, name, description, latitude, longitude, image_url, status, version_number, created_at, updated_at, survey_accuracy, surveyed_at, surveyed_by, survey_sample_count, survey_duration_seconds, survey_method, survey_sessions';
+const COLS = 'location_id, name, description, category, latitude, longitude, image_url, status, version_number, created_at, updated_at, deleted_at, deleted_by, deleted_from_status, survey_accuracy, surveyed_at, surveyed_by, survey_sample_count, survey_duration_seconds, survey_method, survey_sessions';
 
 /* ---------- public ---------- */
 async function listActive() {
-  const { rows } = await query(`SELECT ${COLS} FROM locations WHERE status='active' ORDER BY lower(name)`);
+  const { rows } = await query(`SELECT ${COLS} FROM locations WHERE status='active' AND deleted_at IS NULL ORDER BY lower(name)`);
   return rows.map(toLocation);
 }
 async function getActive(id) {
-  const { rows } = await query(`SELECT ${COLS} FROM locations WHERE location_id=$1 AND status='active'`, [id]);
+  const { rows } = await query(`SELECT ${COLS} FROM locations WHERE location_id=$1 AND status='active' AND deleted_at IS NULL`, [id]);
   if (!rows[0]) throw notFound('Location');
   return toLocation(rows[0]);
 }
@@ -39,7 +40,7 @@ async function searchActive(q, limit = 10) {
   if (!term) return [];
   const { rows } = await query(
     `SELECT ${COLS} FROM locations
-      WHERE status='active' AND lower(name) LIKE '%' || lower($1) || '%' ESCAPE '\\'
+      WHERE status='active' AND deleted_at IS NULL AND lower(name) LIKE '%' || lower($1) || '%' ESCAPE '\\'
       ORDER BY (lower(name) LIKE lower($1) || '%' ESCAPE '\\') DESC, lower(name)
       LIMIT $2`, [escapeLike(term), limit]);
   return rows.map(toLocation);
@@ -50,17 +51,18 @@ async function nearestActive(lat, lng, limit = 3) {
   const { rows } = await query(
     `SELECT ${COLS}, round(ST_Distance(geom, p.g)::numeric, 1)::float AS distance_m
        FROM locations, (SELECT ST_SetSRID(ST_MakePoint($2,$1),4326)::geography AS g) p
-      WHERE status='active' ORDER BY geom <-> p.g LIMIT $3`, [lat, lng, limit]);
+      WHERE status='active' AND deleted_at IS NULL ORDER BY geom <-> p.g LIMIT $3`, [lat, lng, limit]);
   return rows.map((r) => ({ ...toLocation(r), distanceMeters: r.distance_m }));
 }
 
 /* ---------- admin ---------- */
-async function listAll({ status, q } = {}) {
-  const params = []; const where = [];
+async function listAll({ status, q, category } = {}) {
+  const params = []; const where = ['deleted_at IS NULL'];
   if (status) { params.push(status); where.push(`status = $${params.length}`); }
+  if (category) { params.push(category); where.push(`category = $${params.length}`); }
   if (q) { params.push(escapeLike(q)); where.push(`lower(name) LIKE '%' || lower($${params.length}) || '%' ESCAPE '\\'`); }
   const { rows } = await query(
-    `SELECT ${COLS} FROM locations ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY lower(name)`, params);
+    `SELECT ${COLS} FROM locations WHERE ${where.join(' AND ')} ORDER BY lower(name)`, params);
   return rows.map(toLocation);
 }
 async function getAny(id) {
@@ -74,7 +76,7 @@ async function findNearby(client, lat, lng, excludeId = null) {
   const { rows } = await client.query(
     `SELECT location_id, name, round(ST_Distance(geom, p.g)::numeric, 1)::float AS distance_m
        FROM locations, (SELECT ST_SetSRID(ST_MakePoint($2,$1),4326)::geography AS g) p
-      WHERE status='active' AND ST_DWithin(geom, p.g, $3) AND ($4::bigint IS NULL OR location_id <> $4)
+      WHERE status='active' AND deleted_at IS NULL AND ST_DWithin(geom, p.g, $3) AND ($4::bigint IS NULL OR location_id <> $4)
       ORDER BY distance_m LIMIT 5`, [lat, lng, config.duplicateRadiusM, excludeId]);
   return rows.map((r) => ({ locationId: r.location_id, name: r.name, distanceMeters: r.distance_m }));
 }
@@ -92,11 +94,11 @@ async function create(user, data) {
     const surveyTouched = data.surveyAccuracy != null || data.surveyedAt != null
       || data.surveySampleCount != null || data.surveyDurationSeconds != null || data.surveyMethod != null;
     const { rows } = await c.query(
-      `INSERT INTO locations (name, description, latitude, longitude, image_url,
+      `INSERT INTO locations (name, description, category, latitude, longitude, image_url,
               survey_accuracy, surveyed_at, surveyed_by, survey_sample_count, survey_duration_seconds,
               survey_method, survey_sessions)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${COLS}`,
-      [data.name, data.description || '', data.latitude, data.longitude, data.imageUrl ?? null,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING ${COLS}`,
+      [data.name, data.description || '', data.category || 'Other', data.latitude, data.longitude, data.imageUrl ?? null,
         data.surveyAccuracy ?? null, data.surveyedAt ?? null, surveyTouched ? user.id : null,
         data.surveySampleCount ?? null, data.surveyDurationSeconds ?? null,
         data.surveyMethod ?? null, data.surveySessions ? JSON.stringify(data.surveySessions) : null]);
@@ -117,12 +119,13 @@ async function lockAndCheck(c, id, expected) {
 
 async function applyChange(c, user, before, newValues, action, description) {
   const { rows } = await c.query(
-    `UPDATE locations SET name=$2, description=$3, latitude=$4, longitude=$5, image_url=$6, status=$7,
-            survey_accuracy=$8, surveyed_at=$9, surveyed_by=$10, survey_sample_count=$11, survey_duration_seconds=$12,
-            survey_method=$13, survey_sessions=$14,
+    `UPDATE locations SET name=$2, description=$3, category=$4, latitude=$5, longitude=$6, image_url=$7, status=$8,
+            survey_accuracy=$9, surveyed_at=$10, surveyed_by=$11, survey_sample_count=$12, survey_duration_seconds=$13,
+            survey_method=$14, survey_sessions=$15,
             version_number = version_number + 1, updated_at = now()
       WHERE location_id=$1 RETURNING ${COLS}`,
-    [before.location_id, newValues.name, newValues.description, newValues.latitude, newValues.longitude, newValues.imageUrl, newValues.status,
+    [before.location_id, newValues.name, newValues.description, newValues.category || 'Other',
+      newValues.latitude, newValues.longitude, newValues.imageUrl, newValues.status,
       newValues.surveyAccuracy ?? null, newValues.surveyedAt ?? null, newValues.surveyedBy ?? null,
       newValues.surveySampleCount ?? null, newValues.surveyDurationSeconds ?? null,
       newValues.surveyMethod ?? null, newValues.surveySessions ? JSON.stringify(newValues.surveySessions) : null]);
@@ -146,6 +149,7 @@ async function update(user, id, data) {
       || data.surveyMethod !== undefined || data.surveySessions !== undefined;
     const next = {
       name: data.name ?? before.name, description: data.description ?? before.description,
+      category: data.category ?? before.category,
       latitude: data.latitude ?? before.latitude, longitude: data.longitude ?? before.longitude,
       imageUrl: data.imageUrl !== undefined ? data.imageUrl : before.image_url, status: before.status,
       surveyAccuracy: data.surveyAccuracy !== undefined ? data.surveyAccuracy : before.survey_accuracy,
@@ -167,7 +171,8 @@ async function setStatus(user, id, expected, status) {
     const before = await lockAndCheck(c, id, expected);
     if (before.status === status) throw conflict(`Location is already ${status}`, undefined, 'NO_CHANGE');
     const next = {
-      name: before.name, description: before.description, latitude: before.latitude, longitude: before.longitude,
+      name: before.name, description: before.description, category: before.category,
+      latitude: before.latitude, longitude: before.longitude,
       imageUrl: before.image_url, status, ...surveyColumns(before),
     };
     return applyChange(c, user, before, next, status === 'active' ? 'location.reactivate' : 'location.deactivate',
@@ -184,13 +189,74 @@ async function restore(user, id, versionNumber, expected) {
     if (!rows[0]) throw notFound(`Version ${versionNumber} of this location`);
     const s = rows[0].snapshot_data;
     const next = {
-      name: s.name, description: s.description, latitude: s.latitude, longitude: s.longitude,
+      name: s.name, description: s.description, category: s.category || 'Other',
+      latitude: s.latitude, longitude: s.longitude,
       imageUrl: s.imageUrl ?? null, status: s.status,
       surveyAccuracy: s.surveyAccuracy ?? null, surveyedAt: s.surveyedAt ?? null, surveyedBy: s.surveyedBy ?? null,
       surveySampleCount: s.surveySampleCount ?? null, surveyDurationSeconds: s.surveyDurationSeconds ?? null,
       surveyMethod: s.surveyMethod ?? null, surveySessions: s.surveySessions ?? null,
     };
     return applyChange(c, user, before, next, 'location.restore', `Restored from version ${versionNumber}`);
+  });
+}
+
+/* ---------- soft delete / trash ---------- */
+async function softDelete(user, id, expected) {
+  return withTransaction(async (c) => {
+    const before = await lockAndCheck(c, id, expected);
+    if (before.deleted_at) throw conflict('Location is already in the trash', undefined, 'ALREADY_DELETED');
+    const beforeSnap = snapshotOf(before);
+    const { rows } = await c.query(
+      `UPDATE locations SET status='inactive', deleted_at=now(), deleted_by=$2, deleted_from_status=$3,
+              version_number = version_number + 1, updated_at = now()
+        WHERE location_id=$1 RETURNING ${COLS}`, [id, user.id, before.status]);
+    const after = rows[0]; const snap = snapshotOf(after);
+    await writeLocationVersion(c, snap, after.version_number, user.id, 'Location moved to trash');
+    await writeAudit(c, { userId: user.id, action: 'location.delete', entityType: 'location', entityId: id, previous: beforeSnap, next: snap });
+    return toLocation(after);
+  });
+}
+
+async function listTrash() {
+  const { rows } = await query(
+    `SELECT ${COLS} FROM locations WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`);
+  return rows.map(toLocation);
+}
+
+async function restoreDeleted(user, id) {
+  return withTransaction(async (c) => {
+    const { rows } = await c.query(`SELECT ${COLS} FROM locations WHERE location_id=$1 FOR UPDATE`, [id]);
+    const before = rows[0];
+    if (!before) throw notFound('Location');
+    if (!before.deleted_at) throw conflict('Location is not in the trash', undefined, 'NOT_DELETED');
+    const restoreStatus = before.deleted_from_status === 'active' ? 'active' : 'inactive';
+    const afterRows = await c.query(
+      `UPDATE locations SET status=$2, deleted_at=NULL, deleted_by=NULL, deleted_from_status=NULL,
+              version_number = version_number + 1, updated_at = now()
+        WHERE location_id=$1 RETURNING ${COLS}`, [id, restoreStatus]);
+    const after = afterRows.rows[0]; const snap = snapshotOf(after);
+    await writeLocationVersion(c, snap, after.version_number, user.id, 'Location restored from trash');
+    await writeAudit(c, { userId: user.id, action: 'location.restore_deleted', entityType: 'location', entityId: id, previous: snapshotOf(before), next: snap });
+    return toLocation(after);
+  });
+}
+
+/** Permanent removal is Super Admin only (enforced at the route). */
+async function purgeDeleted(user, id) {
+  return withTransaction(async (c) => {
+    const { rows } = await c.query(`SELECT ${COLS} FROM locations WHERE location_id=$1 FOR UPDATE`, [id]);
+    const before = rows[0];
+    if (!before) throw notFound('Location');
+    if (!before.deleted_at) throw conflict('Move the location to the trash before deleting it permanently', undefined, 'NOT_DELETED');
+    const refs = await c.query(
+      `SELECT count(*)::int AS n FROM routes WHERE source_location_id=$1 OR destination_location_id=$1`, [id]);
+    if (refs.rows[0].n > 0) throw conflict('This location is still referenced by routes. Move those routes to the trash first.', undefined, 'IN_USE');
+    await c.query('DELETE FROM route_waypoints WHERE location_id=$1', [id]);
+    await c.query('DELETE FROM location_suggestions WHERE approved_location_id=$1', [id]);
+    await c.query('DELETE FROM location_versions WHERE location_id=$1', [id]);
+    await c.query('DELETE FROM locations WHERE location_id=$1', [id]);
+    await writeAudit(c, { userId: user.id, action: 'location.purge', entityType: 'location', entityId: id, previous: snapshotOf(before) });
+    return { locationId: id, purged: true };
   });
 }
 
@@ -222,4 +288,4 @@ async function compare(id, a, b) {
   return { from: a, to: b, changes: diffSnapshots(va.snapshot, vb.snapshot) };
 }
 
-module.exports = { nearestActive, listActive, getActive, searchActive, listAll, getAny, create, update, setStatus, restore, history, getVersion, compare, findNearby, toLocation };
+module.exports = { nearestActive, listActive, getActive, searchActive, listAll, getAny, create, update, setStatus, restore, softDelete, listTrash, restoreDeleted, purgeDeleted, history, getVersion, compare, findNearby, toLocation };

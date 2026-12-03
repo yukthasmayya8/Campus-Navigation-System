@@ -6,16 +6,18 @@ const { buildWalkingGraph, dijkstra } = require('../services/walkingGraph');
 const { writeAudit, writeRouteVersion } = require('./audit');
 
 const RCOLS = `route_id, source_location_id, destination_location_id, route_name, directionality,
-  has_stairs, has_ramp, is_covered, notes, status, version_number, created_by, created_at, updated_at`;
+  has_stairs, has_ramp, is_covered, notes, status, version_number, created_by, created_at, updated_at,
+  deleted_at, deleted_by, deleted_from_status, approved_by, approved_at`;
 
 const mapPoint = (p) => ({ sequenceNumber: p.sequence_number, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy, recordedAt: p.recorded_at });
-const mapWaypoint = (w) => ({ sequenceNumber: w.sequence_number, locationId: w.location_id, name: w.name, isActive: w.status === 'active' });
+const mapWaypoint = (w) => ({ sequenceNumber: w.sequence_number, locationId: w.location_id, name: w.name, latitude: w.latitude, longitude: w.longitude, isActive: w.status === 'active' });
 const mapRoute = (r) => ({
   routeId: r.route_id, sourceLocationId: r.source_location_id, destinationLocationId: r.destination_location_id,
   routeName: r.route_name, directionality: r.directionality,
   hasStairs: r.has_stairs, hasRamp: r.has_ramp, isCovered: r.is_covered,
   notes: r.notes, status: r.status, versionNumber: r.version_number, createdBy: r.created_by,
   createdAt: r.created_at, updatedAt: r.updated_at, reversed: false,
+  deletedAt: r.deleted_at, deletedBy: r.deleted_by, approvedBy: r.approved_by, approvedAt: r.approved_at,
   distanceMeters: r.distance_m == null ? null : Math.round(r.distance_m),
 });
 
@@ -24,7 +26,7 @@ async function loadChildren(db, routeIds) {
   const [p, w] = await Promise.all([
     db.query(`SELECT route_id, sequence_number, latitude, longitude, accuracy, recorded_at FROM route_points
                WHERE route_id = ANY($1::bigint[]) ORDER BY route_id, sequence_number`, [routeIds]),
-    db.query(`SELECT rw.route_id, rw.sequence_number, rw.location_id, l.name, l.status FROM route_waypoints rw
+    db.query(`SELECT rw.route_id, rw.sequence_number, rw.location_id, l.name, l.latitude, l.longitude, l.status FROM route_waypoints rw
                 JOIN locations l ON l.location_id = rw.location_id
                WHERE rw.route_id = ANY($1::bigint[]) ORDER BY rw.route_id, rw.sequence_number`, [routeIds]),
   ]);
@@ -48,7 +50,8 @@ async function alternatives(fromId, toId) {
        FROM routes r
        JOIN locations s ON s.location_id = r.source_location_id
        JOIN locations d ON d.location_id = r.destination_location_id
-      WHERE r.status='active' AND s.status='active' AND d.status='active'
+      WHERE r.status='active' AND r.deleted_at IS NULL AND s.status='active' AND d.status='active'
+        AND s.deleted_at IS NULL AND d.deleted_at IS NULL
         AND ((r.source_location_id=$1 AND r.destination_location_id=$2)
           OR (r.source_location_id=$2 AND r.destination_location_id=$1 AND r.directionality='bidirectional'))`, [fromId, toId]);
   const full = await hydrate({ query }, rows);
@@ -62,12 +65,13 @@ async function publishedForOffline() {
        FROM routes r
        JOIN locations s ON s.location_id = r.source_location_id
        JOIN locations d ON d.location_id = r.destination_location_id
-      WHERE r.status='active' AND s.status='active' AND d.status='active' ORDER BY r.route_id`);
+      WHERE r.status='active' AND r.deleted_at IS NULL AND s.status='active' AND d.status='active'
+        AND s.deleted_at IS NULL AND d.deleted_at IS NULL ORDER BY r.route_id`);
   return hydrate({ query }, rows);
 }
 
 async function listAdmin({ status, sourceLocationId, destinationLocationId, limit, offset }) {
-  const params = []; const where = [];
+  const params = []; const where = ['deleted_at IS NULL'];
   if (status) { params.push(status); where.push(`status=$${params.length}`); }
   if (sourceLocationId) { params.push(sourceLocationId); where.push(`source_location_id=$${params.length}`); }
   if (destinationLocationId) { params.push(destinationLocationId); where.push(`destination_location_id=$${params.length}`); }
@@ -93,10 +97,10 @@ async function getAdmin(id, db = { query }) {
 
 async function assertLocationsActive(c, ids, label) {
   const unique = [...new Set(ids)];
-  const { rows } = await c.query(`SELECT location_id, status FROM locations WHERE location_id = ANY($1::bigint[])`, [unique]);
-  const found = new Map(rows.map((r) => [r.location_id, r.status]));
+  const { rows } = await c.query(`SELECT location_id, status, deleted_at FROM locations WHERE location_id = ANY($1::bigint[])`, [unique]);
+  const found = new Map(rows.map((r) => [r.location_id, r]));
   const missing = unique.filter((i) => !found.has(i));
-  const inactive = unique.filter((i) => found.get(i) === 'inactive');
+  const inactive = unique.filter((i) => found.get(i)?.status === 'inactive' || found.get(i)?.deleted_at);
   if (missing.length) throw badRequest(`${label}: location(s) not registered`, { locationIds: missing });
   if (inactive.length) throw badRequest(`${label}: location(s) are inactive and cannot be used`, { locationIds: inactive });
 }
@@ -255,7 +259,11 @@ async function changeStatus(user, id, expected, kind, options = {}) {
       }
     }
     const beforeSnap = await snapshot(c, id);
-    await c.query('UPDATE routes SET status=$2 WHERE route_id=$1', [id, t.to]);
+    await c.query(
+      `UPDATE routes SET status=$2,
+              approved_by = CASE WHEN $2='active' AND $3='publish' THEN $4 ELSE approved_by END,
+              approved_at = CASE WHEN $2='active' AND $3='publish' THEN now() ELSE approved_at END
+        WHERE route_id=$1`, [id, t.to, kind, user.id]);
     await bump(c, id);
     return finishVersioned(c, user, id, beforeSnap, t.action, t.text);
   });
@@ -271,6 +279,64 @@ async function discardDraft(user, id) {
     await writeAudit(c, { userId: user.id, action: 'route.discard_draft', entityType: 'route', entityId: id, previous: snap });
     return { routeId: id, discarded: true };
   });
+}
+
+/* ---------- soft delete / trash / approval ---------- */
+async function softDelete(user, id, expected) {
+  return withTransaction(async (c) => {
+    const before = await lockAndCheck(c, id, expected);
+    if (before.deleted_at) throw conflict('Route is already in the trash', undefined, 'ALREADY_DELETED');
+    const beforeSnap = await snapshot(c, id);
+    await c.query(
+      `UPDATE routes SET status='inactive', deleted_at=now(), deleted_by=$2, deleted_from_status=$3 WHERE route_id=$1`,
+      [id, user.id, before.status]);
+    await bump(c, id);
+    return finishVersioned(c, user, id, beforeSnap, 'route.delete', 'Route moved to trash');
+  });
+}
+
+async function listTrash() {
+  const { rows } = await query(
+    `SELECT ${RCOLS},
+       (SELECT count(*) FROM route_points p WHERE p.route_id = routes.route_id) AS point_count,
+       (SELECT ST_Length(ST_MakeLine(p.geom::geometry ORDER BY p.sequence_number)::geography) FROM route_points p WHERE p.route_id = routes.route_id) AS distance_m
+       FROM routes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`);
+  return rows.map((r) => ({ ...mapRoute(r), pointCount: r.point_count }));
+}
+
+async function restoreDeleted(user, id) {
+  return withTransaction(async (c) => {
+    const { rows } = await c.query(`SELECT ${RCOLS} FROM routes WHERE route_id=$1 FOR UPDATE`, [id]);
+    const before = rows[0];
+    if (!before) throw notFound('Route');
+    if (!before.deleted_at) throw conflict('Route is not in the trash', undefined, 'NOT_DELETED');
+    const restoreStatus = ['active', 'inactive', 'draft'].includes(before.deleted_from_status) ? before.deleted_from_status : 'draft';
+    const beforeSnap = await snapshot(c, id);
+    await c.query(
+      `UPDATE routes SET status=$2, deleted_at=NULL, deleted_by=NULL, deleted_from_status=NULL WHERE route_id=$1`,
+      [id, restoreStatus]);
+    await bump(c, id);
+    return finishVersioned(c, user, id, beforeSnap, 'route.restore_deleted', 'Route restored from trash');
+  });
+}
+
+/** Permanent removal is Super Admin only (enforced at the route). */
+async function purgeDeleted(user, id) {
+  return withTransaction(async (c) => {
+    const { rows } = await c.query(`SELECT ${RCOLS} FROM routes WHERE route_id=$1 FOR UPDATE`, [id]);
+    const before = rows[0];
+    if (!before) throw notFound('Route');
+    if (!before.deleted_at) throw conflict('Move the route to the trash before deleting it permanently', undefined, 'NOT_DELETED');
+    const snap = await snapshot(c, id);
+    await c.query('DELETE FROM routes WHERE route_id=$1', [id]);
+    await writeAudit(c, { userId: user.id, action: 'route.purge', entityType: 'route', entityId: id, previous: snap });
+    return { routeId: id, purged: true };
+  });
+}
+
+/** Super Admin approval is an explicit publish action; the route stays a draft until approved. */
+async function approve(user, id, expected, options = {}) {
+  return changeStatus(user, id, expected, 'publish', options);
 }
 
 async function restore(user, id, versionNumber, expected) {
@@ -322,18 +388,27 @@ async function compare(id, a, b) {
 async function buildWalkingGraphFromPublished() {
   const { rows } = await query(
     `SELECT ${RCOLS.split(',').map((c) => 'r.' + c.trim()).join(', ')},
+       s.latitude AS source_lat, s.longitude AS source_lng,
+       d.latitude AS dest_lat, d.longitude AS dest_lng,
        (SELECT ST_Length(ST_MakeLine(p.geom::geometry ORDER BY p.sequence_number)::geography) FROM route_points p WHERE p.route_id = r.route_id) AS distance_m
       FROM routes r
       JOIN locations s ON s.location_id = r.source_location_id
       JOIN locations d ON d.location_id = r.destination_location_id
-     WHERE r.status='active' AND s.status='active' AND d.status='active' ORDER BY r.route_id`
+     WHERE r.status='active' AND r.deleted_at IS NULL AND s.status='active' AND d.status='active'
+       AND s.deleted_at IS NULL AND d.deleted_at IS NULL ORDER BY r.route_id`
   );
   const published = await hydrate({ query }, rows);
-  const routesForGraph = published.map((r) => ({
-    routeId: r.routeId,
-    directionality: r.directionality,
-    points: r.points,
-  }));
+  const routesForGraph = published.map((r) => {
+    const row = rows.find((x) => x.route_id === r.routeId) || {};
+    return {
+      routeId: r.routeId,
+      directionality: r.directionality,
+      points: r.points,
+      waypoints: r.waypoints,
+      sourceLocation: { locationId: r.sourceLocationId, latitude: row.source_lat, longitude: row.source_lng },
+      destinationLocation: { locationId: r.destinationLocationId, latitude: row.dest_lat, longitude: row.dest_lng },
+    };
+  });
   return buildWalkingGraph(routesForGraph);
 }
 
@@ -348,8 +423,9 @@ async function calculateGraphRoute(fromId, toId) {
   // Find the node indices for the source and destination locations
   // We need to find which graph nodes are closest to the location coordinates
   const { rows: locRows } = await query(
-    `SELECT location_id, name, latitude, longitude, geom FROM locations WHERE location_id = ANY($1::bigint[])`,
-    [fromId, toId]
+    `SELECT location_id, name, latitude, longitude, geom FROM locations
+      WHERE location_id = ANY($1::bigint[]) AND status='active' AND deleted_at IS NULL`,
+    [[fromId, toId]]
   );
   const locationMap = {};
   for (const loc of locRows) {
@@ -361,31 +437,35 @@ async function calculateGraphRoute(fromId, toId) {
     };
   }
 
-  // For each location, find the nearest graph node
-  const locationToNode = {};
-  for (const [locId, loc] of Object.entries(locationMap)) {
+  // Prefer the landmark node that was created for this exact locationId. Only
+  // fall back to a nearby graph node when it is within the configured snap
+  // distance, so a building is never attached to an unrelated path.
+  const nodeForLocation = (locId, loc) => {
+    const exact = graph.nodes.find((n) => Number(n.locationId) === Number(locId));
+    if (exact) return { node: exact.id, distance: 0 };
     let bestNode = null;
     let bestDist = Infinity;
     for (const node of graph.nodes) {
       const d = haversine({ lat: node.lat, lng: node.lng }, { lat: loc.lat, lng: loc.lng });
-      if (d < bestDist) {
-        bestDist = d;
-        bestNode = node.id;
-      }
+      if (d < bestDist) { bestDist = d; bestNode = node.id; }
     }
-    locationToNode[locId] = { node: bestNode, distance: bestDist, loc };
+    return { node: bestNode, distance: bestDist };
+  };
+
+  const locationToNode = {};
+  for (const [locId, loc] of Object.entries(locationMap)) {
+    locationToNode[locId] = { ...nodeForLocation(locId, loc), loc };
   }
 
-  // Check that both locations have connected graph nodes
+  // Check that both locations have connected graph nodes within the snap limit.
   if (!locationToNode[fromId] || !locationToNode[toId]) return null;
   if (locationToNode[fromId].node === null || locationToNode[toId].node === null) return null;
+  if (locationToNode[fromId].distance > config.graphMaxSnapM || locationToNode[toId].distance > config.graphMaxSnapM) return null;
 
   const sourceNode = locationToNode[fromId].node;
   const destNode = locationToNode[toId].node;
 
-  if (sourceNode === destNode) {
-    return { nodes: [sourceNode], edges: [], distance: 0, geometry: [], note: 'Source and destination are at the same node.' };
-  }
+  if (sourceNode === destNode) return null; // no walkable path, never a zero-length fake route
 
   // Run Dijkstra
   const result = dijkstra(graph.nodes, graph.edges, sourceNode, destNode);
@@ -433,4 +513,4 @@ async function getEligibleRoutes(fromId, toId) {
   return { items: [], message: 'No verified route is currently available between these locations.' };
 }
 
-module.exports = { publishedForOffline, alternatives, listAdmin, getAdmin, createDraft, appendPoints, update, changeStatus, discardDraft, restore, history, getVersion, compare, buildWalkingGraphFromPublished, calculateGraphRoute, getEligibleRoutes };
+module.exports = { publishedForOffline, alternatives, listAdmin, getAdmin, createDraft, appendPoints, update, changeStatus, discardDraft, softDelete, listTrash, restoreDeleted, purgeDeleted, approve, restore, history, getVersion, compare, buildWalkingGraphFromPublished, calculateGraphRoute, getEligibleRoutes };

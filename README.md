@@ -29,7 +29,7 @@ The system does not infer paths from roads or building coordinates. Approved rou
 
 ### Graph-Based Routing (NEW)
 
-- **Walk once, navigate anywhere**: Recorded paths are converted into a connected walking graph. Points within 6 metres are merged into shared nodes, automatically connecting path endpoints across different recordings.
+- **Walk once, navigate anywhere**: Recorded paths are converted into a connected walking graph. Landmarks (source, waypoints and destination) anchor graph nodes, so one continuous recording split at B, C and D enables every connected journey between A, B, C, D and E.
 - **One recording enables many routes**: A single recording of `Central Library → Department → Playground → Canteen` automatically makes these routes available:
   - `Library → Canteen` (via graph connectivity)
   - `Canteen → Library` (bidirectional reverse)
@@ -38,6 +38,15 @@ The system does not infer paths from roads or building coordinates. Approved rou
   - And any other connected combination
 - **Bidirectional reverse**: For routes recorded as `bidirectional`, reverse navigation works without re-recording.
 - **Graph construction**: Backend builds the walking graph from all active published routes. The frontend consumes the graph for GPS-origin routing and recovery planning.
+- **No invented connections**: A building is snapped onto a recorded path only when it is within the configured `GRAPH_MAX_SNAP_M` distance (default 40 m); otherwise no route is returned instead of a fabricated one.
+
+### Buildings, Trash and Approval
+
+- **Public building browser**: `/buildings` lists and filters active buildings with an uncropped photo card; opening a card goes to `/buildings/:id` for the full building information page, map and navigation link.
+- **Stored categories**: Building category is a real database column (Academic, Admin, Library, Food, Sports, Other) used by both the map and the list, not inferred on the client.
+- **Soft delete and Trash**: Deleting a location or route hides it publicly immediately but keeps a restorable copy. Super Admins can restore or permanently delete from the **Trash** tab for the configured `TRASH_RETENTION_DAYS` window (default 30 days).
+- **Route approval**: A Super Admin can explicitly approve a draft route; approval publishes it and records `approved_by` / `approved_at` in the route version and audit history.
+- **Audit filtering**: The append-only audit log can be filtered by entity type, entity ID, action text and date range, and shows before/after values.
 
 ### Live GPS Navigation
 
