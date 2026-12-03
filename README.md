@@ -1,602 +1,337 @@
 # SMVITM Campus Navigation System
 
-## Implement graph-based campus navigation and live route rendering
+A full-stack campus wayfinding application for **Shri Madhwa Vadiraja Institute of Technology and Management (SMVITM), Bantakal, Karnataka**. The system combines a searchable campus directory, administrator-recorded walking paths, graph-based route planning, and browser-based GPS navigation.
 
-Commit: `3a0e024`
+[![Frontend](https://img.shields.io/badge/Frontend-Netlify-111111)](https://campus-navigation-system-smvitm.netlify.app) [![Backend](https://img.shields.io/badge/Backend-Render-46E3B7)](https://campus-navigation-system-5bj3.onrender.com/api/health) [![Database](https://img.shields.io/badge/Database-PostgreSQL%20%2B%20PostGIS-336791)](https://neon.com/)
 
-A full-stack campus navigation platform for **Shri Madhwa Vadiraja Institute of Technology and Management (SMVITM), Bantakal, Karnataka**.
+**Application:** [campus-navigation-system-smvitm.netlify.app](https://campus-navigation-system-smvitm.netlify.app) · **API health:** [campus-navigation-system-5bj3.onrender.com/api/health](https://campus-navigation-system-5bj3.onrender.com/api/health) · **Version:** 2.0.0
 
-## Version 2.0 — Release Candidate
+> **Navigation integrity:** Public directions are derived from published walking recordings. If the recorded network does not connect a start to a destination, the application reports that no verified route is available instead of inventing a path.
 
-The second major release of the SMVITM Campus Navigation System builds on the stable 1.0 foundation with improved building discovery, more reliable graph-based route planning, and expanded administrative tools for managing campus locations and walking routes.
+## Contents
 
-### Features
-
-- Explore campus buildings through a clearer directory and details view, with photos displayed without cropping.
-- Plan and follow GPS-based pedestrian navigation using published walking routes and connected recorded paths, including intermediate waypoints and route alternatives.
-- View live GPS status during map use and navigation. Building identification remains approximate unless verified building boundaries are available.
-- Manage locations on standard or satellite maps, with automatic GPS assistance when adding a location.
-- Move locations and routes to Trash and restore them within 60 days. Routes associated with a trashed location are restored with that location.
-- Continue using supported cached public data while offline, with separate administrative access.
-
-### Technology
-
-React, Leaflet, Node.js, Express, Neon PostgreSQL with PostGIS; deployed on Netlify and Render.
-
-### Scope and limitations
-
-Navigation is based on recorded and published pedestrian paths; the system does not invent a connection when a verified graph route is unavailable. GPS accuracy depends on device and environmental conditions. Building-boundary mapping and precise building-entry detection are not included, and indoor, floor-level, and room-level navigation are not supported. Field validation may be needed to improve location accuracy.
-
-Items in Trash are retained for 60 days, after which they are permanently removed by scheduled cleanup.
-
-### Links
-
-- [Application](https://campus-navigation-system-smvitm.netlify.app)
-- [Backend health](https://campus-navigation-system-5bj3.onrender.com/api/health)
-- [Source code](https://github.com/yukthasmayya8/Campus-Navigation-System)
-
-Developed as a campus-focused technical project for Shri Madhwa Vadiraja Institute of Technology and Management (SMVITM), Bantakal.
-
-[![Backend](https://img.shields.io/badge/Backend-Render-46E3B7)](https://campus-navigation-system-5bj3.onrender.com/api/health)
-[![Frontend](https://img.shields.io/badge/Frontend-Netlify-black)](https://campus-navigation-system-smvitm.netlify.app)
-[![Database](https://img.shields.io/badge/Database-Neon%20+%20PostGIS-00A6FF)](https://neon.com/)
-[![License](https://img.shields.io/badge/License-Private-red)](#license)
-
----
+- [Overview](#overview)
+- [Capabilities](#capabilities)
+- [Routing and algorithms](#routing-and-algorithms)
+- [Architecture and data](#architecture-and-data)
+- [Technology stack](#technology-stack)
+- [Local setup](#local-setup)
+- [Environment variables](#environment-variables)
+- [Commands, tests, and build](#commands-tests-and-build)
+- [API overview](#api-overview)
+- [Deployment](#deployment)
+- [Limitations and operational notes](#limitations-and-operational-notes)
+- [Documentation](#documentation)
+- [License](#license)
 
 ## Overview
 
-The SMVITM Campus Navigation System is a browser-based pedestrian navigation application designed around **published, GPS-recorded campus routes** that are transformed into a **connected walking network**. Students and visitors can find campus buildings, choose a start and destination, compare route alternatives, follow live GPS position on the map, and use previously downloaded public data while offline. Administrators can record real walking paths, manage buildings and route metadata, publish verified routes, and review history.
+The public application helps students and visitors find campus locations, compare available walking routes, and follow a selected route with live GPS feedback. The administration experience lets authorized staff maintain location data, record walking paths, review suggestions, and publish verified routes.
 
-The system does not infer paths from roads or building coordinates. Approved route recordings are the source of truth: the walking graph is built from published recordings, and building-to-building route alternatives are derived from graph connectivity over that recorded geometry.
+Campus locations, route metadata, recorded GPS points, route waypoints, user accounts, versions, and audit history are stored in PostgreSQL. Only active locations and published routes are exposed to public planning. Recorded paths and field-verified location data are the source of truth; the application does not infer a walkable path from building coordinates or road maps.
 
----
+## Capabilities
 
-## Core Features
+### Public campus discovery
 
-### Graph-Based Routing (NEW)
+- Explore the interactive campus map and a searchable, filterable building directory, with location details, categories, and photos.
+- Search locations by name, browse by category, and request nearby locations using device coordinates.
+- View standard OpenStreetMap, Esri satellite imagery, or the bundled campus drone image.
+- Get a clearly labelled approximate nearby-building suggestion from reference coordinates. Where verified boundary geometry is explicitly supplied, point-in-boundary detection is supported; current seed data does not contain verified campus boundaries.
+- Submit map- or GPS-positioned missing-place suggestions for administrator review, including review of possible nearby duplicates.
+- Share a planned trip using a URL with `?from=<location-id>&to=<location-id>`.
 
-- **Walk once, navigate anywhere**: Recorded paths are converted into a connected walking graph. Landmarks (source, waypoints and destination) anchor graph nodes, so one continuous recording split at B, C and D enables every connected journey between A, B, C, D and E.
-- **One recording enables many routes**: A single recording of `Central Library → Department → Playground → Canteen` automatically makes these routes available:
-  - `Library → Canteen` (via graph connectivity)
-  - `Canteen → Library` (bidirectional reverse)
-  - `Department → Canteen`
-  - `Playground → Library`
-  - And any other connected combination
-- **Bidirectional reverse**: For routes recorded as `bidirectional`, reverse navigation works without re-recording.
-- **Graph construction**: Backend builds the walking graph from all active published routes. The frontend consumes the graph for GPS-origin routing and recovery planning.
-- **No invented connections**: A building is snapped onto a recorded path only when it is within the configured `GRAPH_MAX_SNAP_M` distance (default 40 m); otherwise no route is returned instead of a fabricated one.
+### Route planning and navigation
 
-### Buildings, Trash and Approval
+- Compare eligible published recordings between selected locations. Bidirectional recordings may be followed in reverse; one-way recordings are not reversed.
+- When there is no directly recorded route, calculate a shortest path through the connected published walking graph when the locations are connected to it.
+- View route distance, waypoints, GPS gaps, and recorded accessibility metadata; choose among eligible recorded alternatives where available.
+- Start navigation from a selected campus location or from a GPS position near a recorded path.
+- Follow live GPS position on the map with filtered location, path progress, remaining distance, next-landmark guidance, and arrival feedback.
+- Receive sustained off-route feedback. When a distinct verified alternative exists, the application offers it for confirmation; it does not switch routes automatically.
+- Use optional compass heading and browser text-to-speech guidance. English and Kannada phrases are available when supported by the browser and device.
+- Keep navigation faithful to the recorded geometry: GPS gaps are not treated as walkable segments or included in route distance.
 
-- **Public building browser**: `/buildings` lists and filters active buildings with an uncropped photo card; opening a card goes to `/buildings/:id` for the full building information page, map and navigation link.
-- **Stored categories**: Building category is a real database column (Academic, Admin, Library, Food, Sports, Other) used by both the map and the list, not inferred on the client.
-- **Soft delete and Trash**: Deleting a location or route hides it publicly immediately but keeps a restorable copy. Super Admins can restore or permanently delete from the **Trash** tab for the configured `TRASH_RETENTION_DAYS` window (default 30 days).
-- **Route approval**: A Super Admin can explicitly approve a draft route; approval publishes it and records `approved_by` / `approved_at` in the route version and audit history.
-- **Audit filtering**: The append-only audit log can be filtered by entity type, entity ID, action text and date range, and shows before/after values.
+### Administration
 
-### Live GPS Navigation
+- Manage campus locations, descriptions, categories, coordinates, images, activation status, and landmarks.
+- Capture building coordinates with GPS assistance, inspect fix quality, and use manual/map positioning when needed.
+- Record walking paths using device GPS or upload/append GPS points; add named locations as waypoints and edit route directionality, notes, and accessibility fields.
+- Inspect route geometry and walking-graph connectivity; publish, deactivate, reactivate, or discard routes through the administrative workflow.
+- Require explicit acknowledgement before publishing a route containing a long GPS recording gap.
+- Review, edit, approve, or reject public location suggestions.
+- View location and route version history, compare snapshots, and restore versions (Super Admin permission required).
+- Soft-delete locations and routes and manage the Trash. Super Admins can restore or permanently purge records; expired records are removed by server cleanup.
+- Review audit history, including entity changes and actor information (Super Admin permission required).
+- Use GPS diagnostics and a field-survey workflow for troubleshooting and location-quality assessment.
+- Manage Admin and Super Admin accounts. New accounts can be required to change temporary passwords at first sign-in; password-reset emails can be sent when SMTP is configured.
 
-- Continuous GPS location updates using browser Geolocation API
-- Position filtering with accuracy-weighted smoothing
-- Route projection and progress calculation along recorded path geometry
-- Remaining distance calculation via path progression (not straight-line)
-- Next landmark and turn-by-turn instructions derived from verified path geometry
-- Off-route detection with three-consecutive-fix threshold
-- Arrival detection when near surveyed entrance or route end
-- Re-routing using verified walking graph when user goes off-route
-- GPS accuracy handling with safety margins and conservative thresholds
+### Accessibility and offline support
 
-### Building Discovery & Search
+- Store route attributes for stairs, ramps, and covered paths. A `NULL` attribute means **not verified**, not that the feature is absent.
+- Filter stairs from route choices; route metadata is informational and does not guarantee accessibility.
+- Cache the application shell, previously viewed map tiles, active locations, and published route recordings for supported offline use.
+- Browse saved public data offline and continue GPS tracking on an already available route. Authentication, administration, uploads, edits, and publishing require a network connection; no server rerouting is available offline. Map tiles are cached only when viewed, not bulk downloaded.
 
-- Search active campus buildings by name or category
-- Nearest-building detection from browser GPS
-- Submit missing-place suggestions for administrator review
-- Category-based filtering (Academic, Library, Food, Admin, Sports, Other)
+## Routing and algorithms
 
-### Route Planning & Selection
+### Published walking graph
 
-- Compare published routes between selected buildings (recorded paths take priority)
-- Graph-based fallback when no recorded route exists between selected locations
-- Filter routes by accessibility (stairs, ramp, covered paths)
-- View route metadata: distance, waypoints, GPS gaps, accessibility fields
-- Shareable deep links: `?from=<id>&to=<id>`
+The backend builds a directed weighted graph from active published route recordings:
 
-### Map & Navigation Modes
+1. Consecutive GPS samples form path edges. Edge distance is calculated with the **Haversine formula** and recorded geometry is retained for rendering.
+2. Recorded points within **6 metres** are merged into a graph node, allowing nearby recording segments to connect.
+3. Source, destination, and waypoint locations anchor graph nodes to recorded samples. If a location is not already an anchor, graph attachment is accepted only within the configured snap distance (`GRAPH_MAX_SNAP_M`, default **40 m**).
+4. Routes marked bidirectional add edges in both directions. `one_way` routes add only forward edges.
+5. The backend runs **Dijkstra's shortest-path algorithm**, weighted by metres, to find the minimum-distance connected path. The endpoint returns the full route geometry and associated path metadata.
 
-- Standard (OpenStreetMap), Satellite (Esri World Imagery), and Drone (bundled campus image) modes
-- Live GPS marker with accuracy circle
-- Follow-me/map-recenter control
-- Route polyline rendering with gap markers
-- Route rendering works in all map modes
+Directly recorded route alternatives are preferred in the public planner; the graph-computed route is used when no direct recorded route is available. The client also contains a `kShortestPaths` graph helper (default `K = 3`); the public backend route endpoint currently returns a single graph shortest path alongside any directly recorded alternatives.
 
-### Administration (Admin Only)
+For GPS-origin routing, the client projects a position onto a nearby graph segment, inserts a temporary start node into a copy of the graph, and searches from that point. Navigation recovery uses published geometry only and offers a different path only when one can be found; confirmation remains with the user.
 
-- Record or upload campus paths once (GPS track recording)
-- Add or edit buildings and landmarks
-- Process recorded GPS tracks into reusable graph segments
-- Inspect graph connectivity and node merges
-- Correct path connections through admin inspection
-- Manage walkability and direction restrictions
-- Publish/deactivate/reactivate routes with GPS-gap acknowledgement
-- Review location and route version history
-- Audit log review
-- Field Survey Mode: collect 45–60 s survey at building entrance (≥20 fixes within 15 m accuracy ceiling, MAD outlier rejection, 95% radius)
-- Admin GPS diagnostics panel
+### GPS filtering and route tracking
 
-### Offline Support
+- **Fix validation:** Checks coordinates, reported accuracy, timestamp age, and ordering before using a fix for route calculations.
+- **Position smoothing:** Converts coordinates to a local metric frame and applies a constant-velocity **Kalman filter** using reported GPS accuracy as measurement-noise input. Stationary drift is damped. Implausible jumps are accepted only after three consistent fixes support the new position.
+- **Map matching:** Projects filtered GPS positions onto recorded path segments. Progress is measured along route geometry—not straight-line distance to the destination—and is kept monotonic with hysteresis to reduce GPS-noise regressions.
+- **Off-route detection:** Uses a default **30 m** base corridor widened by GPS uncertainty, requires three sustained qualifying fixes, and clears with consecutive on-route evidence. Weak-accuracy fixes do not trigger an off-route claim.
+- **Arrival detection:** Requires proximity to the final segment and remaining route distance within the accuracy-adjusted threshold, confirmed by consecutive fixes. When surveyed destination coordinates are available, those are also considered.
+- **Gap handling:** Time-separated recordings are split into segments. A GPS gap is neither drawn nor counted as traversable distance and cannot cause arrival at an earlier segment's endpoint.
 
-- IndexedDB caches active locations and published routes with full geometry
-- Service worker caches map tiles
-- Offline mode uses previously downloaded server-published route geometry only
-- No route synthesis or GPS direction generation when offline
-- Authenticated administration requires network access
+These thresholds are conservative defaults, not accuracy guarantees. See `frontend/src/lib/gpsThresholds.js` for shared values and `backend/.env.example` for server-side settings.
 
-### Accessibility Metadata
+### Building detection and field survey
 
-- `NULL` means "not verified" (never "no")
-- `has_stairs`, `has_ramp`, `is_covered` fields
-- Accessibility-first route filtering: hide routes recorded with stairs
-- Routes without stairs shown by default; with stairs shown only when accessibility filter is off
+- When a verified boundary is supplied, the client uses a **ray-casting point-in-polygon** test. Otherwise, nearest reference-point results are explicitly approximate, never an assertion that the user is inside a building.
+- Building suggestions are withheld for stale or low-quality fixes, distant locations, or ambiguous nearby candidates. Candidate changes use distance hysteresis and three consistent fixes to avoid rapid switching. A building suggestion never silently changes the selected navigation start.
+- The field survey collects GPS readings for **45–60 seconds**, accepts readings with reported accuracy of **15 m or better**, and requires at least **20** accepted samples.
+- Survey statistics use a local metric frame, coordinate-wise median absolute deviation (MAD) outlier rejection, inverse-variance weighted averaging, and the 95th-percentile radius of retained samples. This radius describes observed sample spread; it is not a guaranteed GPS error bound.
+- Two independent survey sessions more than **8 m** apart are flagged for re-survey. Survey method, sample count, duration, and results can be retained with location history.
 
----
+## Architecture and data
 
-## How the Walking Graph Works
+```text
+React + Leaflet browser application
+        │ HTTPS / REST (HTTP-only session cookie)
+        ▼
+Express API (Render)
+  ├─ Public locations, routes, suggestions, offline snapshot
+  ├─ Authentication and role-protected administration
+  └─ Location, route, account, version, audit, and image services
+        │ PostgreSQL protocol
+        ▼
+Neon PostgreSQL + PostGIS
+  ├─ Locations and location suggestions
+  ├─ Routes, recorded points, and waypoints
+  ├─ Users, roles, password-reset tokens
+  └─ Version snapshots and audit history
+```
 
-### Construction
+The frontend is a Vite-built React single-page application. Leaflet renders the map and path geometry. The Node.js/Express API validates requests, enforces roles, and performs database operations. PostgreSQL stores the system of record; PostGIS supports geography queries and spatial indexes, while `pg_trgm` supports indexed similarity search. The schema migration is designed to be repeatable.
 
-1. **Collect GPS points** from all active published routes
-2. **Merge nodes**: Points within 6 metres are merged into shared nodes, connecting path endpoints across different recordings
-3. **Create edges**: Consecutive point pairs form directed edges with preserved GPS geometry and distance
-4. **Bidirectional support**: Routes recorded as `bidirectional` add edges in both directions; one-way routes only add forward direction
-5. **Result**: A connected graph where any two reachable locations have a path through the network
+## Technology stack
 
-### Route Calculation
-
-1. **User selects start/destination**
-2. **Try recorded routes first** (exact endpoint matches from backend `GET /api/routes`)
-3. **Fall back to graph routes** (Dijkstra shortest path on walking graph)
-4. **If no path exists**, return "no verified route available"
-5. **Return full geometry** for Leaflet rendering
-
-### Reverse Navigation
-
-- **Bidirectional routes**: Graph automatically includes reverse edges; Dijkstra finds reverse paths naturally
-- **One-way routes**: Reverse navigation correctly disabled (path was recorded as one-way)
-
----
-
-## API Endpoints
-
-| Endpoint | Description |
-|---|---|
-| `GET /api/routes?from=<id>&to=<id>` | Recorded routes + graph route fallback |
-| `GET /api/admin/walking-graph` | Returns complete walking graph (nodes + edges) for admin inspection |
-| `GET /api/admin/walking-route` | Calculates graph route between two locations |
-| `GET /api/locations` | Active buildings for public discovery |
-| `GET /api/locations/search?q=<text>&limit=<count>` | Building search |
-| `GET /api/offline/snapshot` | Cached locations + routes for offline use |
-| `POST /admin/routes` | Create draft route (admin) |
-| `POST /admin/routes/:id/publish` | Publish route (admin, requires gap acknowledgement) |
-
----
-
-## Recent Capabilities
-
-- **Graph-based GPS-origin planning**: Converts published routes into a connected graph, supports bidirectional edges, Dijkstra shortest paths, and point-to-segment projection for intermediate starting positions
-- **Confirmation-only off-path recovery**: After three sustained off-path readings, offers a different published path only when one exists; destination remains unchanged; user confirms switch
-- **Stop and retry controls**: Live navigation can be stopped explicitly; GPS capture/navigation can recover from weak fixes without changing the selected route automatically
-- **Satellite map**: Free Esri World Imagery (no API key, proper attribution)
-- **Campus drone imagery**: Bundled `campus-drone.jpg` as visual reference layer
-- **Missing-place workflow**: Public users submit GPS- or map-positioned suggestions; admins can edit, approve, or reject with nearby-duplicate confirmation
-- **Admin GPS diagnostics**: Authorized admins can inspect structured snapshot of GPS confidence, filtering, route matching, building suggestions, and arrival state
-- **GPS-first building capture**: Admins wait for acceptable fresh fix, review coordinates/accuracy/timestamp, retry if needed, fall back to manual/map entry
-- **Landmark marking during recording**: Admins can create new landmarks at current GPS position while recording a route
-- **Route editing**: Admins can edit route metadata (name, directionality, stairs/ramp/covered, notes) after recording
-- **GPS-gap acknowledgement**: Publishing routes with GPS gaps requires explicit `acknowledgeGaps`; otherwise backend rejects with `409 GPS_GAPS_UNACKNOWLEDGED`
-- **Field Survey Mode**: Admins collect 45–60 s survey at building entrance (≥20 accepted fixes within 15 m accuracy ceiling, MAD outlier rejection, 95% radius reported as accuracy)
-- **Shareable deep links**: `?from=<id>&to=<id>` with compass heading UI, spoken English/Kannada guidance, accessibility-first stairs filter, and "Recorded" trust labels
-- **PWA/offline**: Service worker caches shell + assets + viewed tiles; IndexedDB caches locations/routes; offline banner and fallback
-- **Same-origin API proxy**: Netlify/Vercel proxy `/api` and `/uploads` to Render for reliable cookie auth
-
----
-
-## Feature Overview
-
-| Area | Public feature | Administrative feature |
-|---|---|---|
-| Building discovery | Search active buildings, view details, locate nearest building, submit missing-place suggestions | Create, update, activate, deactivate buildings; upload images; review/approve/reject suggestions |
-| Route planning | Compare published routes; graph fallback when no recorded route exists | Record GPS tracks, create drafts, add waypoints, publish routes; inspect graph connectivity |
-| Navigation | Live GPS tracking, remaining distance, off-path alerts, arrival detection, re-routing via graph | Preview gaps and route metadata before publishing; Field Survey Mode |
-| Map layers | Standard, satellite, drone | — |
-| Accessibility | View stairs/ramp/covered metadata; filter routes without stairs | Set accessibility metadata (stairs, ramp, covered); NULL means "not verified" |
-| Offline use | Cached buildings and route alternatives from snapshot | Not available for writes or administration |
-| Data governance | Read current active public state | Manage versions, restore snapshots, audit logs |
-| Accounts | Log in, change passwords, reset passwords | Manage Admin/Super Admin users; force password change |
-| Shareable links | `?from=<id>&to=<id>` deep links | — |
-
----
-
-## Public Users
-
-- Interactive Leaflet campus map with building search and category filtering
-- Building-to-building route planning (recorded paths take priority; graph fallback available)
-- Live GPS position tracking with off-path alerts and arrival detection
-- Route navigation with remaining distance, next instructions, and arrival confirmation
-- Submit missing-place suggestions for administrator review
-- Shareable deep links (`?from=<id>&to=<id>`)
-- Compass heading UI, spoken English/Kannada guidance (text-to-speech optional)
-- Accessibility-first stairs filter
-- Multiple published route alternatives
-- Live position tracking and off-path alerts
-- Recorded-route navigation with arrival detection and user-confirmed alternatives
-- IndexedDB and service-worker offline support (uses cached data only)
-
-### Building Detection (Approximate)
-
-- Verified boundary polygons produce `inside` result when supplied
-- With current seed data, detections are approximate reference-point suggestions
-- labelled **approximate** suggestions based on reference coordinates
-- Poor accuracy, stale fixes, equidistant/“between” cases, and outside-campus cases produce no building claim
-- A pair of nearby buildings remains ambiguous when the nearest candidate's lead over the next candidate is no greater than the larger of 12 m or the reported GPS accuracy
-- Hysteresis requires three consistent fixes before an approximate suggestion switches buildings
-- A suggestion never writes the navigation source: user must explicitly choose a start building or choose "Route from my current location"
-
----
-
-## Administrators
-
-- Admin and Super Admin role separation
-- Cookie-based JWT authentication
-- Force-password-change support
-- Location CRUD and activation lifecycle
-- GPS route recording and batch point uploads
-- Route publishing and lifecycle management (including GPS-gap acknowledgement)
-- Review, edit, approve, and reject missing-place suggestions
-- Location and route version history
-- Super Admin restoration and account management
-- Audit-log review
-- Admin-only GPS diagnostics with copyable troubleshooting snapshot
-- Field Survey Mode: collect 45–60 s survey (≥20 fixes within 15 m accuracy ceiling, MAD outlier rejection, 95% radius, survey method + session history)
-- Admin GPS diagnostics panel (raw/filtered fixes, filtering outcome, GPS confidence, route matching, off-route progress, building-detection ambiguity, arrival status)
-- Admin building capture: wait for fresh fix, reject >30 m, prefer ≤20 m, sample briefly to report spread, show capture-spread note, manual/map entry fallback
-- GPS diagnostics and building capture helpers
-
----
-
-## Technology Stack
-
-| Area | Technology |
-|---|---|
-| Frontend | React 18, Vite, TypeScript tooling, Leaflet |
-| Backend | Node.js, Express |
+| Area | Technologies |
+| --- | --- |
+| Frontend | React 18, Vite, JavaScript/TypeScript tooling, React Router |
+| Maps | Leaflet, OpenStreetMap, Esri World Imagery, bundled campus image |
+| Backend | Node.js 18+, Express |
 | Database | PostgreSQL, Neon, PostGIS, `pg_trgm` |
-| Authentication | JWT, HTTP-only cookies, bcryptjs |
-| Validation | Zod |
-| Security | Helmet, CORS, express-rate-limit |
-| Offline | IndexedDB, service worker, cached map tiles |
-| Graph algorithms | Dijkstra shortest-path, point-to-segment projection |
-| Hosting | Netlify and Render |
+| Authentication | JWT, HTTP-only cookies, `bcryptjs` |
+| Validation and protection | Zod, Helmet, CORS, `express-rate-limit` |
+| Offline | Service worker, IndexedDB, cached map tiles |
+| Testing | Node.js built-in test runner; PostGIS-backed integration tests |
+| Hosting | Netlify (frontend), Render (API), Neon (database) |
 
----
-
-## Live Deployment
-
-| Component | URL |
-|---|---|
-| Backend health | https://campus-navigation-system-5bj3.onrender.com/api/health |
-| Render API | https://campus-navigation-system-5bj3.onrender.com |
-| Netlify site | https://campus-navigation-system-smvitm.netlify.app |
-
-Set `VITE_API_URL` to the public Render API origin.
-
----
-
-## Local Development
+## Local setup
 
 ### Prerequisites
 
-- Node.js 18 or newer
-- npm
-- PostgreSQL 14 or newer with PostGIS
-- Modern browser with geolocation support
-- HTTPS or `localhost` for GPS and PWA features
+- Node.js **18 or newer** and npm
+- PostgreSQL with PostGIS; Docker Compose is provided for local development
+- A modern browser. Geolocation and service-worker features require HTTPS or `localhost`.
 
-### Install dependencies
+### 1. Install dependencies
 
-From the repository root:
+Run from the repository root:
 
 ```bash
 npm install
 ```
 
-This installs both the `frontend` and `backend` npm workspaces.
+The root package uses npm workspaces for both `frontend` and `backend`.
 
-### Start PostgreSQL
+### 2. Start a local PostGIS database
 
-Docker Compose is supported:
+With Docker installed and running:
 
 ```bash
 docker compose up -d db
 ```
 
-Default local database settings:
+The provided Compose service uses `localhost:5432` with database `campus_nav`, username `postgres`, and password `postgres`. For a managed or existing PostgreSQL server, create a database with PostGIS enabled and update `DATABASE_URL` and `DATABASE_SSL` below.
 
-```text
-Host: localhost
-Port: 5432
-Database: campus_nav
-User: postgres
-Password: postgres
-```
-
-### Configure the backend
+### 3. Configure the backend
 
 ```bash
-cd backend
-cp .env.example .env
+cp backend/.env.example backend/.env
 ```
 
-Minimum local configuration:
+Edit `backend/.env` before first startup. At minimum, set a private `JWT_SECRET` of at least 32 characters and replace the example Super Admin credentials with your own. For a fresh database, set `SUPERADMIN_EMAIL` and `SUPERADMIN_PASSWORD` so the initial campus seed can create its administrator account.
 
-```env
-NODE_ENV=development
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/campus_nav
-DATABASE_SSL=false
-JWT_SECRET=replace-with-a-random-string-at-least-32-characters
-CORS_ORIGINS=http://localhost:5173
-COOKIE_SECURE=false
-STORAGE_DRIVER=local
-PUBLIC_BASE_URL=http://localhost:4000
-FRONTEND_URL=http://localhost:5173
-```
-
-### Migrate and seed
+Generate a suitable random JWT secret with:
 
 ```bash
-cd backend
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+```
+
+Never commit `backend/.env`, real credentials, or deployment secrets.
+
+### 4. Migrate, seed, and start the services
+
+```bash
+# From the repository root
 npm run migrate
-npm run seed:accounts
-npm run seed:smvitm
+npm run dev:backend
+```
+
+`npm run migrate` applies `backend/db/schema.sql`. On an empty database, it also seeds the SMVITM baseline locations and sample routes; it creates a Super Admin if credentials are configured and no Super Admin exists. Seed route geometry and building coordinates are approximate demonstration data and must be field-verified before real navigation use.
+
+In a second terminal, from the repository root:
+
+```bash
 npm run dev
 ```
 
-The backend listens on `http://localhost:4000`.
+Open **http://localhost:5173**. The Vite development server proxies `/api` and `/uploads` to the backend at **http://localhost:4000**. Sign in at `/admin/login` with the configured Super Admin credentials; the first sign-in requires a password change.
 
-### Start the frontend
-
-In a separate terminal:
+To explicitly run the idempotent campus-data seeder later:
 
 ```bash
-cd frontend
-npm install
+npm run seed:smvitm --workspace backend
+```
+
+## Environment variables
+
+The complete local template is [`backend/.env.example`](backend/.env.example). These are the variables recognized by the backend:
+
+| Variable | Required / default | Purpose |
+| --- | --- | --- |
+| `NODE_ENV` | Optional; `development` | Runtime mode; production changes cookie and email behavior. |
+| `PORT` | Optional; `4000` | HTTP port for the API. |
+| `DATABASE_URL` | **Required** | PostgreSQL connection string for a PostGIS-enabled database. |
+| `DATABASE_SSL` | Optional; `false` | Set `true` when the database provider requires TLS. |
+| `JWT_SECRET` | **Required; at least 32 characters** | Secret used to sign and verify session JWTs. Generate a unique value; do not reuse the example. |
+| `JWT_EXPIRES_IN` | Optional; `8h` | JWT lifetime. |
+| `CORS_ORIGINS` | Optional; `http://localhost:5173` | Comma-separated browser origins allowed to make credentialed API requests. |
+| `COOKIE_SECURE` | Optional; production defaults to `true` | Set `true` behind HTTPS; local HTTP development uses `false`. |
+| `SUPERADMIN_NAME` | Optional; `Super Admin` | Name for initial Super Admin provisioning. |
+| `SUPERADMIN_EMAIL` | Needed to create initial Super Admin | Initial Super Admin login email. The account is not created if it already exists. |
+| `SUPERADMIN_PASSWORD` | Needed to create initial Super Admin; **10+ characters** | Temporary initial password. It must be changed after first login. |
+| `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Optional | Used by `npm run seed:accounts` to create an Admin account. Password must be 10+ characters. |
+| `STORAGE_DRIVER` | Optional; `local` | Currently only `local` is supported. Use durable storage for production uploads. |
+| `UPLOAD_DIR` | Optional; `uploads` | Directory used by the local image storage driver. |
+| `PUBLIC_BASE_URL` | Optional; based on `PORT` | Public API origin used to construct uploaded-image URLs. |
+| `MAX_IMAGE_MB` | Optional; `3` | Maximum accepted image upload size in MiB. |
+| `DUPLICATE_RADIUS_M` | Optional; `15` | Spatial radius for nearby-location duplicate checks, in metres. |
+| `TRASH_RETENTION_DAYS` | Optional; `30` | How long soft-deleted records remain restorable before cleanup. |
+| `GRAPH_MAX_SNAP_M` | Optional; `40` | Maximum distance for an unanchored location-to-walking-graph snap, in metres. |
+| `GPS_GAP_AFTER_MS` | Optional; `15000` | Time gap between recorded route points that requires explicit acknowledgement when publishing. |
+| `LOGIN_RATE_LIMIT_MAX` | Optional; `10` | Login attempts per IP per 15-minute window. |
+| `SMTP_URL` | Optional in development | Nodemailer transport URL. Required in production to send password-reset emails. |
+| `MAIL_FROM` | Optional; `Campus Navigation <no-reply@localhost>` | Sender for password-reset email. |
+| `FRONTEND_URL` | Optional; `http://localhost:5173` | Frontend origin used when constructing password-reset links. |
+
+Without SMTP configuration in development, reset links are written to the backend console. The frontend does not need a local environment file for the default Vite setup. If connecting it directly to a different API origin, set `VITE_API_URL` in `frontend/.env.local` and add the frontend origin to `CORS_ORIGINS`.
+
+## Commands, tests, and build
+
+From the repository root:
+
+```bash
+# Start the frontend and backend in separate terminals
 npm run dev
-```
+npm run dev:backend
 
-Open `http://localhost:5173`.
-
----
-
-## Database Setup
-
-Apply the complete schema:
-
-```bash
-cd backend
+# Apply database schema
 npm run migrate
+
+# Run frontend and backend tests
+npm test
+
+# Build the production frontend
+npm run build
 ```
 
-For hosted PostgreSQL:
-
-```env
-DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
-DATABASE_SSL=true
-```
-
-The migration creates PostGIS and trigram extensions and is safe to run repeatedly.
-
-### Seed accounts
-
-Never commit administrator passwords. Find the generated `SUPERADMIN_PASSWORD` in Render's Environment settings; the account `superadmin@smvitm.ac.in` must change it at first login. For other environments, set `SUPERADMIN_EMAIL` and `SUPERADMIN_PASSWORD` and run `npm run seed:superadmin` from `backend/`.
-
-To reset an existing Super Admin, set `SUPERADMIN_EMAIL` and a new temporary `SUPERADMIN_PASSWORD` as Render environment secrets, then run `npm run reset:superadmin` from the Render Shell. This command updates only that Super Admin and forces a password change at next login. Remove the temporary password environment value after the command completes.
-
-After signing in, use the Super Admin **Accounts** tab to create Admin or Super Admin accounts. Generated temporary passwords are shown once and must be changed at first login. Password reset by email requires `SMTP_URL` and `MAIL_FROM` to be configured on the backend.
-
-The optional account seeder creates accounts only when they do not already exist. Set all credentials through the environment before running it:
+The backend integration suite requires an **isolated** PostGIS test database. It truncates test tables during setup; never point `TEST_DATABASE_URL` at a database containing data you need. Without this variable, the integration tests skip themselves. Example:
 
 ```bash
-npm run seed:accounts
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/campus_nav_test npm test --workspace backend
 ```
 
-Custom credentials can be supplied through:
+See [`RUNNING.md`](RUNNING.md) for additional local testing and troubleshooting guidance.
 
-```env
-ADMIN_NAME=Campus Admin
-ADMIN_EMAIL=admin@example.edu
-ADMIN_PASSWORD=replace-with-a-secure-password
-SUPERADMIN_NAME=Super Admin
-SUPERADMIN_EMAIL=superadmin@example.edu
-SUPERADMIN_PASSWORD=replace-with-a-secure-password
-```
+## API overview
 
-Seed scripts do not reset existing account passwords. Use the password-reset flow or the administrator account tools instead.
+All API paths are under `/api`. The full request and response contract is in [`docs/api-contracts.yaml`](docs/api-contracts.yaml).
 
----
+| Endpoint | Access | Purpose |
+| --- | --- | --- |
+| `GET /api/health` | Public | API and database health check. |
+| `GET /api/locations` | Public | List active locations. |
+| `GET /api/locations/search?q=<text>` | Public | Search active locations. |
+| `GET /api/locations/nearest?lat=<lat>&lng=<lng>` | Public | Find nearby active locations. |
+| `GET /api/locations/:id` | Public | Retrieve an active location. |
+| `GET /api/routes?from=<id>&to=<id>` | Public | Retrieve recorded route alternatives and, when available, a graph-computed shortest route. |
+| `GET /api/offline/snapshot` | Public | Download active locations and eligible published route geometry for local caching. |
+| `POST /api/location-suggestions` | Public | Submit a missing-place suggestion. |
+| `/api/auth/*` | Session operations | Login, logout, current user, password change, and password reset. |
+| `/api/admin/*` | Admin or Super Admin | Location/route management, route graph inspection, suggestions, history, uploads, accounts, Trash, and audit tools, subject to role authorization. |
 
-## Production Deployment
+## Deployment
 
-### Backend: Render
+Deployment configuration is included in the repository:
 
-Use `render.yaml` as the Render Blueprint.
+- **Frontend:** `netlify.toml` configures the Vite build, SPA fallback, and same-origin `/api` and `/uploads` proxy.
+- **Backend:** `render.yaml` configures the Node service, migrations, and health check.
+- **Database:** PostgreSQL with PostGIS; the live deployment uses Neon.
 
-Required Render variables:
+For production, set `DATABASE_URL`, `DATABASE_SSL=true`, a strong `JWT_SECRET`, `COOKIE_SECURE=true`, and correct `CORS_ORIGINS`, `PUBLIC_BASE_URL`, and `FRONTEND_URL`. Configure `SMTP_URL` and `MAIL_FROM` to deliver reset emails. The current storage driver is local filesystem storage and is not durable across ephemeral host restarts; use persistent object storage for production images. Do not expose seeded temporary credentials.
 
-```env
-DATABASE_URL=<Neon PostgreSQL URL>
-DATABASE_SSL=true
-JWT_SECRET=<random secret of at least 32 characters>
-COOKIE_SECURE=true
-CORS_ORIGINS=https://campus-navigation-system-smvitm.netlify.app
-PUBLIC_BASE_URL=<Render backend URL>
-FRONTEND_URL=https://campus-navigation-system-smvitm.netlify.app
-```
+- [Live frontend](https://campus-navigation-system-smvitm.netlify.app)
+- [Live backend health check](https://campus-navigation-system-5bj3.onrender.com/api/health)
 
-### Frontend: Netlify
+## Limitations and operational notes
 
-The repository's `netlify.toml` provides the deployment configuration:
-
-```text
-Base Directory: frontend
-Build Command: npm run build
-Publish Directory: dist
-```
-
-In production the frontend uses the same-origin `/api` proxy defined in `netlify.toml`; no `VITE_API_URL` or `frontend/.env.production` is required.
-
----
-
-## Security
-
-- Use HTTPS for browser geolocation and secure cookies
-- Keep database credentials and JWT secrets only in deployment environment variables
-- Never commit `.env` files or credentials
-- Rotate any credential that has been exposed in chat or source control
-- Set `COOKIE_SECURE=true` and a restricted `CORS_ORIGINS` value in production
-- Replace the local filesystem image driver with durable object storage before production use
-- Change all seeded passwords before public deployment
-- Restrict Super Admin account creation and restore operations
-- Review audit logs and database backups regularly
-
----
-
-## Limitations
-
-- **Scope**: Outdoor, building-to-building wayfinding over published walking polylines. No indoor floors, rooms, doors, or building-entrance routing.
-- **Route discovery**: Building-to-building alternatives require exact endpoints and active/published route records. Backend cannot generate or infer a route for endpoint pairs with no eligible recording.
-- **GPS-origin routing**: GPS position must be within 60 metres of a graph edge and destination within 60 metres of a graph node. Missing, disconnected, or unrecorded campus paths are not invented.
-- **Off-path behavior**: Three sustained readings beyond the accuracy-adjusted threshold (30 m minimum) trigger a recovery offer. App does not automatically switch routes; user must confirm suggested alternate.
-- **GPS dependence**: Accuracy, arrival, and off-path decisions depend on browser permissions, device hardware, satellite conditions, surroundings, and OS behavior.
-- **Building detection**: Approximate suggestions based on stored reference coordinates; not a claim user is inside building. Verified boundary detection requires boundary data not currently in database.
-- **Seed quality**: Seeded building coordinates and routes are approximate. Require field verification and replacement with real recordings before use for real-world navigation.
-- **GPS gaps**: Time or explicit interruptions split route segments. UI does not join across a gap or count gap as walkable distance.
-- **Offline**: Cached public locations/routes and viewed map tiles can remain usable, but authentication, administration, uploads, route publishing, and all writes require network access.
-- **Accessibility metadata**: `NULL` means "not verified," not "stairs absent," "ramp absent," or "not covered."
-- **Storage**: Uploaded images use local server storage. Durable object storage required for resilient production deployment.
-
----
+- The system supports outdoor, building-to-building wayfinding over published recorded paths. Indoor, floor, room, door, and indoor positioning features are not implemented.
+- Seeded locations and route traces are approximate. Replace or verify them with on-campus field recordings before relying on directions.
+- GPS accuracy depends on device hardware, permissions, browser behavior, satellite visibility, and surroundings. Thresholds are safeguards, not accuracy guarantees.
+- A route is unavailable when published recordings are missing, disconnected, direction-restricted, or too far from a location to establish a valid graph connection. The application does not infer a missing path.
+- Current campus data has no verified building-boundary polygons. Reference-point results are suggestions, not proof of being inside a building.
+- Offline use depends on previously cached data. Cached map tiles are limited to tiles previously viewed; navigation recovery and route updates require connectivity.
+- Accessibility fields may be unknown or incomplete. `NULL` means not verified and should not be interpreted as a positive accessibility assessment.
+- Local image uploads can be lost when a hosting instance is replaced. Production deployments need persistent image storage.
+- Soft-deleted data is restorable for **30 days by default**; `TRASH_RETENTION_DAYS` changes the retention window.
 
 ## Documentation
 
-- [`RUNNING.md`](RUNNING.md) - detailed local setup and troubleshooting
-- [`DEPLOYMENT.md`](DEPLOYMENT.md) - deployment operations
-- [`docs/api-contracts.yaml`](docs/api-contracts.yaml) - OpenAPI contract
-- [`docs/demo-and-testing.md`](docs/demo-and-testing.md) - testing and demonstration guide
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) - architecture diagram and component/flow map
-- [`docs/GAP_REPORT.md`](docs/GAP_REPORT.md) - Phase A repository gap report
-- [`docs/FINAL_TRUTH_REPORT.md`](docs/FINAL_TRUTH_REPORT.md) - final consolidated truth report
-- [`docs/RESEARCH_COMPARISON.md`](docs/RESEARCH_COMPARISON.md) - research comparison and novelty statement
-- [`docs/JUDGE_QA.md`](docs/JUDGE_QA.md) - critical examination and viva answers
-- [`docs/FIELD_TESTING.md`](docs/FIELD_TESTING.md) - Phase H on-campus field testing checklist
-- [`docs/SURVEY_TEMPLATE.csv`](docs/SURVEY_TEMPLATE.csv) - field survey CSV template (TEMPLATE ONLY)
-- [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) - five-minute demo script
-- [`docs/DEPLOYMENT_RUNBOOK.md`](docs/DEPLOYMENT_RUNBOOK.md) - deployment runbook
-- [`research_implementation_mapping.md`](research_implementation_mapping.md) - requirements-to-implementation mapping
+- [`RUNNING.md`](RUNNING.md) — local setup, GPS testing, and troubleshooting
+- [`DEPLOYMENT.md`](DEPLOYMENT.md) — deployment configuration and operations
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — component map and data flows
+- [`docs/api-contracts.yaml`](docs/api-contracts.yaml) — API contract
+- [`docs/demo-and-testing.md`](docs/demo-and-testing.md) — demo and testing guide
+- [`docs/FIELD_TESTING.md`](docs/FIELD_TESTING.md) — on-campus field-testing checklist
+- [`docs/DEPLOYMENT_RUNBOOK.md`](docs/DEPLOYMENT_RUNBOOK.md) — deployment runbook
+- [`docs/RESEARCH_COMPARISON.md`](docs/RESEARCH_COMPARISON.md) — research comparison
+- [`research_implementation_mapping.md`](research_implementation_mapping.md) — requirements-to-implementation mapping
 
----
-
-## Project Team
+## Project team
 
 - Shravya
 - Shreekala
 - Vidhusha S Naik
 - Yuktha S Mayya
 
----
-
 ## License
 
-This repository is private and is intended for the SMVITM campus navigation project. A public redistribution license is not currently defined.
-
----
-
-## Implementation Details (Latest)
-
-### Graph-Based Navigation
-
-The core innovation: recorded GPS tracks are converted into a connected walking graph. The `walkingGraph` service (`backend/src/services/walkingGraph.js`) builds the graph from published routes, merging nodes within 6 metres. This enables:
-
-- **Dynamic route calculation**: Dijkstra shortest-path on the walking graph
-- **Reverse navigation**: Bidirectional routes reverse naturally via graph edges
-- **GPS-origin routing**: User's GPS position projected onto nearest graph edge, then Dijkstra to destination node
-- **Recovery planning**: Off-route detection offers alternative graph paths from current position
-
-The graph is built from `GET /api/offline/snapshot` data and consumed by `frontend/src/lib/routeLogic.js` and `frontend/src/api.js`.
-
-### Recent Additions
-
-- Graph-based GPS-origin planning (frontend `routeGraph.js`)
-- Confirmation-only off-path recovery
-- Stop and retry controls
-- Satellite map (Esri World Imagery, no API key)
-- Campus drone imagery layer
-- Missing-place workflow with admin approval
-- Admin GPS diagnostics panel
-- GPS-first building capture
-- Landmark marking during route recording
-- Route editing after recording
-- GPS-gap acknowledgement on publish
-- Field Survey Mode (45–60 s, MAD outlier rejection, 95% radius)
-- Shareable deep links (`?from=&to=`), compass heading, spoken guidance, stairs filter, "Recorded" trust labels
-- PWA/offline with service worker + IndexedDB
-- Same-origin API proxy (`/api` → Render for cookie auth)
-- CI: GitHub Actions with PostGIS service container
-
----
-
-## Folder Structure
-
-```text
-frontend/
-  src/pages/       Public and administrative screens
-  src/components/  Map, search, route, and admin components
-  src/lib/         Tracking, offline, geometry, route helpers, route graph
-  public/          PWA manifest, icons, service worker, campus-drone.jpg
-
-backend/
-  src/routes/      Public, authentication, and admin endpoints
-  src/services/    Business logic: walking graph, route calculation, GPS diagnostics
-  src/middleware/  Authentication and error handling
-  db/schema.sql    Idempotent PostgreSQL/PostGIS migration
-  scripts/         Migration and account seed scripts
-
-docs/
-  api-contracts.yaml
-  demo-and-testing.md
-  ARCHITECTURE.md
-  GAP_REPORT.md
-  FINAL_TRUTH_REPORT.md
-  RESEARCH_COMPARISON.md
-  JUDGE_QA.md
-  FIELD_TESTING.md
-  SURVEY_TEMPLATE.csv
-  DEMO_SCRIPT.md
-  DEPLOYMENT_RUNBOOK.md
-  research_implementation_mapping.md
-
-netlify.toml
-package.json  (root workspace config)
-README.md
-```
-
----
-
-## Recent Capabilities List (Concise)
-
-- Graph-based navigation (walk once, navigate anywhere)
-- Reverse navigation for bidirectional paths
-- Live GPS navigation with progress tracking
-- Leaflet route rendering in all map modes (standard/satellite/drone)
-- Admin graph inspection and connectivity correction
-- No deleted recordings (all preserved, graph built from existing data)
-- Compatible with Netlify/Frontend/Render/Neon deployment
+This repository is private and is intended for the SMVITM campus navigation project. A public redistribution license is not currently specified.
