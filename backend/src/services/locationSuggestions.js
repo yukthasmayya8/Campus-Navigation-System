@@ -92,11 +92,11 @@ async function approve(user, id, { confirmNearby = false } = {}) {
     }
 
     const { rows } = await c.query(
-      `INSERT INTO locations (name, description, latitude, longitude, image_url)
-       VALUES ($1,$2,$3,$4,$5) RETURNING location_id, name, description, latitude, longitude, image_url, status, version_number, created_at, updated_at`,
-      [suggestion.name, suggestion.description || '', suggestion.latitude, suggestion.longitude, null]);
+      `INSERT INTO locations (name, description, category, latitude, longitude, image_url)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING location_id, name, description, category, latitude, longitude, image_url, status, version_number, created_at, updated_at`,
+      [suggestion.name, suggestion.description || '', suggestion.category || 'Other', suggestion.latitude, suggestion.longitude, null]);
     const location = rows[0];
-    const snap = { locationId: location.location_id, name: location.name, description: location.description, latitude: location.latitude, longitude: location.longitude, imageUrl: location.image_url, status: location.status };
+    const snap = { locationId: location.location_id, name: location.name, description: location.description, category: location.category, latitude: location.latitude, longitude: location.longitude, imageUrl: location.image_url, status: location.status };
     await writeLocationVersion(c, snap, location.version_number, user.id, 'Location approved from user suggestion');
     await writeAudit(c, { userId: user.id, action: 'location.create', entityType: 'location', entityId: location.location_id, next: snap });
 

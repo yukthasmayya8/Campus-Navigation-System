@@ -26,9 +26,11 @@ export default function AdminHome() {
     { key: 'suggestions', label: '📌 Suggested places' },
     { key: 'surveys', label: '🧪 Survey verification' },
     { key: 'routes', label: '🛤️ Routes' },
-    { key: 'trash', label: '🗑️ Trash' },
-    ...(isSuperAdmin ? [{ key: 'audit', label: '📋 Audit log' }, { key: 'accounts', label: '👤 Accounts' }] : []),
-  ];
+    ...(isSuperAdmin ? [
+      { key: 'trash', label: '🗑️ Trash' },
+      { key: 'audit', label: '📋 Audit log' },
+      { key: 'accounts', label: '👤 Accounts' },
+    ] : []),  ];
 
   useEffect(() => {
     me()
@@ -167,7 +169,7 @@ export default function AdminHome() {
         {tab === 'suggestions' && <LocationSuggestionsPanel onChange={refreshStats} />}
         {tab === 'surveys' && <SurveyVerification />}
         {tab === 'routes' && <RouteManager user={user} onChange={refreshStats} />}
-        {tab === 'trash' && <TrashPanel onChange={refreshStats} />}
+        {tab === 'trash' && isSuperAdmin && <TrashPanel onChange={refreshStats} />}
         {tab === 'audit' && isSuperAdmin && <AuditPanel />}
         {tab === 'accounts' && isSuperAdmin && <AccountsPanel currentUser={user} />}
       </main>

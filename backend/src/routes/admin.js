@@ -19,27 +19,12 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: con
 const versionParam = z.coerce.number().int().min(1);
 
 /* ===== Locations (Admin + Super Admin) ===== */
-router.get('/trash', requireAdmin, asyncHandler(async (req, res) => {
-  const [locationItems, routeData] = await Promise.all([
-    locations.listTrash(),
-    routes.listAdmin({ limit: 500, offset: 0, trash: true }),
-  ]);
-  res.json({
-    retentionDays: trash.RETENTION_DAYS,
-    locations: locationItems,
-    routes: routeData.items.map((item) => ({
-      ...item,
-      expiresAt: new Date(new Date(item.deletedAt).getTime() + trash.RETENTION_DAYS * 86400000).toISOString(),
-    })),
-  });
-}));
-router.post('/trash/locations/:id/restore', requireAdmin, asyncHandler(async (req, res) =>
-  res.json(await locations.restoreFromTrash(req.user, id.parse(req.params.id)))));
-router.post('/trash/routes/:id/restore', requireAdmin, asyncHandler(async (req, res) =>
-  res.json(await routes.restoreFromTrash(req.user, id.parse(req.params.id)))));
-
 router.get('/locations', requireAdmin, asyncHandler(async (req, res) => {
-  const q = z.object({ status: z.enum(['active', 'inactive']).optional(), q: z.string().max(100).optional() }).parse(req.query);
+  const q = z.object({
+    status: z.enum(['active', 'inactive']).optional(),
+    category: z.string().trim().max(60).optional(),
+    q: z.string().max(100).optional(),
+  }).parse(req.query);
   res.json({ items: await locations.listAll(q) });
 }));
 router.get('/locations/nearby', requireAdmin, asyncHandler(async (req, res) => { // "is this already registered?"
@@ -56,7 +41,21 @@ router.post('/locations/:id/deactivate', requireAdmin, asyncHandler(async (req, 
 router.post('/locations/:id/reactivate', requireAdmin, asyncHandler(async (req, res) =>
   res.json(await locations.setStatus(req.user, id.parse(req.params.id), S.expected.parse(req.body).expectedVersion, 'active'))));
 router.delete('/locations/:id', requireAdmin, asyncHandler(async (req, res) =>
-  res.json(await locations.moveToTrash(req.user, id.parse(req.params.id), S.expected.parse(req.body).expectedVersion))));
+  res.json(await locations.softDelete(req.user, id.parse(req.params.id), S.expected.parse(req.body).expectedVersion))));
+
+/* ===== Trash (restore: Super Admin; permanent delete: Super Admin) ===== */
+router.get('/trash', requireAdmin, asyncHandler(async (req, res) => {
+  const [locs, rts] = await Promise.all([locations.listTrash(), routes.listTrash()]);
+  res.json({ retentionDays: config.trashRetentionDays, locations: locs, routes: rts });
+}));
+router.post('/trash/locations/:id/restore', requireSuperAdmin, asyncHandler(async (req, res) =>
+  res.json(await locations.restoreDeleted(req.user, id.parse(req.params.id)))));
+router.delete('/trash/locations/:id', requireSuperAdmin, asyncHandler(async (req, res) =>
+  res.json(await locations.purgeDeleted(req.user, id.parse(req.params.id)))));
+router.post('/trash/routes/:id/restore', requireSuperAdmin, asyncHandler(async (req, res) =>
+  res.json(await routes.restoreDeleted(req.user, id.parse(req.params.id)))));
+router.delete('/trash/routes/:id', requireSuperAdmin, asyncHandler(async (req, res) =>
+  res.json(await routes.purgeDeleted(req.user, id.parse(req.params.id)))));
 
 router.post('/uploads/image', requireAdmin, upload.single('image'), asyncHandler(async (req, res) => {
   if (!req.file) throw badRequest('Send the image as multipart field "image"');
@@ -122,10 +121,26 @@ for (const kind of ['publish', 'deactivate', 'reactivate']) {
     return res.json(await routes.changeStatus(req.user, routeId, S.expected.parse(req.body).expectedVersion, kind));
   }));
 }
-router.post('/routes/:id/trash', requireAdmin, asyncHandler(async (req, res) =>
-  res.json(await routes.moveToTrash(req.user, id.parse(req.params.id), S.expected.parse(req.body).expectedVersion))));
-router.delete('/routes/:id', requireAdmin, asyncHandler(async (req, res) =>
-  res.json(await routes.discardDraft(req.user, id.parse(req.params.id)))));
+router.post('/routes/:id/approve', requireSuperAdmin, asyncHandler(async (req, res) => {
+  const body = S.statusChange.parse(req.body);
+  res.json(await routes.approve(req.user, id.parse(req.params.id), body.expectedVersion, body));
+}));
+router.post('/routes/:id/trash', requireAdmin, asyncHandler(async (req, res) => {
+  const routeId = id.parse(req.params.id);
+  const detail = await routes.getAdmin(routeId);
+  if (detail.status === 'draft') return res.json(await routes.discardDraft(req.user, routeId));
+  const expected = S.expected.parse(req.body).expectedVersion;
+  return res.json(await routes.softDelete(req.user, routeId, expected));
+}));
+router.delete('/routes/:id', requireAdmin, asyncHandler(async (req, res) => {
+  const routeId = id.parse(req.params.id);
+  const detail = await routes.getAdmin(routeId);
+  // Drafts are still discardable; published/inactive routes go to the trash and
+  // can be restored by a Super Admin.
+  if (detail.status === 'draft') return res.json(await routes.discardDraft(req.user, routeId));
+  const expected = S.expected.parse(req.body).expectedVersion;
+  return res.json(await routes.softDelete(req.user, routeId, expected));
+}));
 
 router.get('/routes/:id/versions', requireAdmin, asyncHandler(async (req, res) => {
   const p = S.pagination.parse(req.query);
@@ -144,17 +159,29 @@ router.post('/routes/:id/restore', requireSuperAdmin, asyncHandler(async (req, r
 
 /* ===== Super Admin only ===== */
 router.get('/audit-logs', requireSuperAdmin, asyncHandler(async (req, res) => {
-  const q = z.object({ entityType: z.enum(['location', 'route', 'user']).optional(), entityId: id.optional() }).merge(S.pagination).parse(req.query);
+  const q = z.object({
+    entityType: z.enum(['location', 'route', 'user']).optional(),
+    entityId: id.optional(),
+    action: z.string().trim().max(120).optional(),
+    from: z.string().datetime({ offset: true }).optional(),
+    to: z.string().datetime({ offset: true }).optional(),
+  }).merge(S.pagination).parse(req.query);
   const params = []; const where = [];
-  if (q.entityType) { params.push(q.entityType); where.push(`entity_type=$${params.length}`); }
-  if (q.entityId) { params.push(q.entityId); where.push(`entity_id=$${params.length}`); }
+  if (q.entityType) { params.push(q.entityType); where.push(`a.entity_type=$${params.length}`); }
+  if (q.entityId) { params.push(q.entityId); where.push(`a.entity_id=$${params.length}`); }
+  if (q.action) { params.push(`%${q.action}%`); where.push(`a.action ILIKE $${params.length}`); }
+  if (q.from) { params.push(q.from); where.push(`a.timestamp >= $${params.length}`); }
+  if (q.to) { params.push(q.to); where.push(`a.timestamp <= $${params.length}`); }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
-  const { rows: c } = await query(`SELECT count(*) AS n FROM audit_logs ${w}`, params);
+  const { rows: c } = await query(`SELECT count(*) AS n FROM audit_logs a ${w}`, params);
   params.push(q.limit, q.offset);
-  const { rows } = await query(`SELECT log_id, administrator_id, action, entity_type, entity_id, previous_data, new_data, timestamp
-    FROM audit_logs ${w} ORDER BY log_id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
+  const { rows } = await query(`SELECT a.log_id, a.administrator_id, u.name AS administrator_name, a.action, a.entity_type, a.entity_id,
+      a.previous_data, a.new_data, a.timestamp
+    FROM audit_logs a LEFT JOIN users u ON u.user_id = a.administrator_id
+    ${w} ORDER BY a.log_id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
   res.json({ total: c[0].n, limit: q.limit, offset: q.offset, items: rows.map((r) => ({ logId: r.log_id, administratorId: r.administrator_id,
-    action: r.action, entityType: r.entity_type, entityId: r.entity_id, previousData: r.previous_data, newData: r.new_data, timestamp: r.timestamp })) });
+    administratorName: r.administrator_name, action: r.action, entityType: r.entity_type, entityId: r.entity_id,
+    previousData: r.previous_data, newData: r.new_data, timestamp: r.timestamp })) });
 }));
 
 router.get('/users', requireSuperAdmin, asyncHandler(async (req, res) => res.json({ items: await users.list() })));

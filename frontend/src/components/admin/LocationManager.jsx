@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  adminLocationsAll, createLocation, updateLocation, deactivateLocation, reactivateLocation, trashLocation,
+  adminLocationsAll, createLocation, updateLocation, deactivateLocation, reactivateLocation, deleteLocation, trashLocation,
+
   uploadImage, errorMessage,
 } from '../../api.js';
 import { LocationPicker } from '../MapView.jsx';
@@ -11,7 +12,7 @@ import { formatFixCoordinates, normalisePosition, secureContextAllowed, validate
 import { compareSurveySessions } from '../../lib/survey.js';
 import { haversine } from '../../lib/geo.js';
 
-const EMPTY = { name: '', description: '', latitude: '', longitude: '', imageUrl: '', confirmNearby: false };
+const EMPTY = { name: '', description: '', category: 'Other', latitude: '', longitude: '', imageUrl: '', confirmNearby: false };
 const NO_FIX_META = { source: '', accuracy: null, timestamp: null, quality: null };
 const NO_SURVEY = {
   surveyAccuracy: null, surveyedAt: null, surveySampleCount: null,
@@ -145,7 +146,7 @@ export default function LocationManager({ user, onChange }) {
     autoCoordinateAssigned.current = true;
     setEditing(loc);
     setForm({
-      name: loc.name, description: loc.description || '',
+      name: loc.name, description: loc.description || '', category: loc.category || 'Other',
       latitude: loc.latitude, longitude: loc.longitude,
       imageUrl: loc.imageUrl || '', confirmNearby: false,
     });
@@ -212,6 +213,7 @@ export default function LocationManager({ user, onChange }) {
       const payload = {
         name,
         description: form.description.trim(),
+        category: form.category || 'Other',
         latitude: coords.latitude,
         longitude: coords.longitude,
         imageUrl: form.imageUrl || null,
@@ -251,13 +253,12 @@ export default function LocationManager({ user, onChange }) {
     } catch (ex) { setErr(errorMessage(ex)); } finally { setBusy(false); }
   }
 
-  async function moveLocationToTrash(loc) {
-    if (!window.confirm(`Move “${loc.name}” to Trash? Related routes will be unavailable until the location is restored. It can be restored for 60 days.`)) return;
+  async function removeLocation(loc) {
+    if (!window.confirm(`Move “${loc.name}” to the trash? A Super Admin can restore it for 30 days.`)) return;
     setBusy(true); setErr(''); setMsg('');
     try {
-      await trashLocation(loc.locationId, loc.versionNumber);
-      setMsg(`“${loc.name}” and its related routes were moved to Trash for 60 days.`);
-      await load();
+      await deleteLocation(loc.locationId, loc.versionNumber);
+      setMsg('Location moved to trash.');      await load();
       onChange?.();
     } catch (ex) { setErr(errorMessage(ex)); } finally { setBusy(false); }
   }
@@ -308,7 +309,7 @@ export default function LocationManager({ user, onChange }) {
                   <td>
                     <strong>{loc.name}</strong>
                     {loc.imageUrl && <span title="Has photo"> 📷</span>}
-                    <div className="muted" style={{ fontSize: 12 }}>{loc.description?.slice(0, 54) || ''}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>{loc.category || 'Other'} · {loc.description?.slice(0, 54) || ''}</div>
                   </td>
                   <td className="mono">{Number(loc.latitude).toFixed(5)}, {Number(loc.longitude).toFixed(5)}</td>
                   <td>{loc.surveyedAt
@@ -324,6 +325,7 @@ export default function LocationManager({ user, onChange }) {
                       </button>
                       <button type="button" className="danger" onClick={() => moveLocationToTrash(loc)} disabled={busy}>Move to Trash</button>
                       <button type="button" onClick={() => setHistory(loc)}>History</button>
+                      <button type="button" className="danger" onClick={() => removeLocation(loc)} disabled={busy}>Delete</button>
                     </div>
                   </td>
                 </tr>
@@ -349,6 +351,16 @@ export default function LocationManager({ user, onChange }) {
               </label>
               <label>Description
                 <textarea value={form.description} maxLength={4000} rows={3} onChange={setF('description')} placeholder="Brief description of this building or facility…" />
+              </label>
+              <label>Category
+                <select value={form.category} onChange={setF('category')}>
+                  <option>Academic</option>
+                  <option>Admin</option>
+                  <option>Library</option>
+                  <option>Food</option>
+                  <option>Sports</option>
+                  <option>Other</option>
+                </select>
               </label>
 
               <div className="loc-card">

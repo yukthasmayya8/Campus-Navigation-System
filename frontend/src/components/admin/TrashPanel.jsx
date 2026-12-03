@@ -1,86 +1,101 @@
 import { useEffect, useState } from 'react';
-import {
-  errorMessage, getAdminTrash, restoreTrashedLocation, restoreTrashedRoute,
-} from '../../api.js';
+import { getTrash, restoreTrash, purgeTrash, errorMessage } from '../../api.js';
 
-function daysLeft(expiresAt) {
-  return Math.max(0, Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 86400000));
-}
-
+/** Super Admin trash: soft-deleted records remain restorable for the configured retention window. */
 export default function TrashPanel({ onChange }) {
-  const [data, setData] = useState({ locations: [], routes: [], retentionDays: 60 });
-  const [kind, setKind] = useState('locations');
+  const [data, setData] = useState({ retentionDays: 30, locations: [], routes: [] });
   const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState(null);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
 
   async function load() {
     setLoading(true); setErr('');
-    try { setData(await getAdminTrash()); }
+    try { setData(await getTrash()); }
     catch (e) { setErr(errorMessage(e)); }
     finally { setLoading(false); }
   }
   useEffect(() => { load(); }, []);
 
-  async function restore(item) {
-    setBusyId(item.locationId ?? item.routeId); setErr(''); setMsg('');
+  async function restore(type, item) {
+    if (!window.confirm(`Restore “${item.name || item.routeName}”?`)) return;
+    setBusy(true); setErr(''); setMsg('');
     try {
-      if (kind === 'locations') await restoreTrashedLocation(item.locationId);
-      else await restoreTrashedRoute(item.routeId);
-      setMsg(`${kind === 'locations' ? 'Location' : 'Route'} restored.`);
-      await load();
-      onChange?.();
-    } catch (e) { setErr(errorMessage(e)); } finally { setBusyId(null); }
+      await restoreTrash(type, type === 'route' ? item.routeId : item.locationId);
+      setMsg('Record restored.');
+      await load(); onChange?.();
+    } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
   }
 
-  const items = data[kind] || [];
+  async function purge(type, item) {
+    const label = item.name || item.routeName;
+    if (!window.confirm(`Delete “${label}” permanently? This cannot be undone.`)) return;
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      await purgeTrash(type, type === 'route' ? item.routeId : item.locationId);
+      setMsg('Record permanently deleted.');
+      await load(); onChange?.();
+    } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+  }
+
+  const Row = ({ type, item }) => (
+    <tr>
+      <td>
+        <strong>{item.name || item.routeName}</strong>
+        <div className="muted" style={{ fontSize: 12 }}>
+          {type === 'route' ? `Route #${item.routeId}` : `Location #${item.locationId}`}
+          {item.deletedAt ? ` · deleted ${new Date(item.deletedAt).toLocaleString()}` : ''}
+        </div>
+      </td>
+      <td className="muted">{item.category || (type === 'route' ? item.status : '')}</td>
+      <td>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={() => restore(type, item)} disabled={busy}>Restore</button>
+          <button type="button" className="danger" onClick={() => purge(type, item)} disabled={busy}>Delete forever</button>
+        </div>
+      </td>
+    </tr>
+  );
+
   return (
     <section>
       <div className="section-head">
         <div>
           <div className="section-title">🗑️ Trash</div>
-          <div className="muted" style={{ fontSize: 12 }}>Items are automatically and permanently removed after {data.retentionDays} days.</div>
+          <div className="muted">
+            Soft-deleted records are hidden from the public. They stay restorable for {data.retentionDays} days.
+            Permanent deletion is Super Admin only and is recorded in the audit log.
+          </div>
         </div>
+        <button type="button" onClick={load} disabled={loading || busy}>Refresh</button>
       </div>
-      {err && <div className="alert error" role="alert" style={{ marginBottom: 10 }}>{err}</div>}
-      {msg && <div className="alert success" role="status" style={{ marginBottom: 10 }}>{msg}</div>}
-      <div className="sort-row" style={{ marginBottom: 12 }}>
-        <button type="button" className={kind === 'locations' ? 'secondary' : ''} onClick={() => setKind('locations')}>
-          Locations ({data.locations.length})
-        </button>
-        <button type="button" className={kind === 'routes' ? 'secondary' : ''} onClick={() => setKind('routes')}>
-          Routes ({data.routes.length})
-        </button>
-      </div>
-      {loading ? <p className="muted">Loading Trash…</p> : items.length === 0 ? (
-        <div className="empty-card"><div className="empty-title">No deleted {kind}.</div></div>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Name</th><th>Deleted</th><th>Permanent removal</th><th>Actions</th></tr>
-            </thead>
-            <tbody>
-              {items.map((item) => {
-                const id = item.locationId ?? item.routeId;
-                const name = kind === 'locations' ? item.name : item.routeName;
-                const detail = kind === 'locations'
-                  ? item.description
-                  : `#${item.sourceLocationId} → #${item.destinationLocationId} · ${item.status}`;
-                const days = daysLeft(item.expiresAt);
-                return (
-                  <tr key={id}>
-                    <td><strong>{name}</strong>{detail && <div className="muted" style={{ fontSize: 12 }}>{detail}</div>}</td>
-                    <td>{new Date(item.deletedAt).toLocaleDateString()}</td>
-                    <td>{days === 0 ? 'Expired — cleanup pending' : `${days} day${days === 1 ? '' : 's'} left`}</td>
-                    <td><button type="button" className="secondary" disabled={busyId === id} onClick={() => restore(item)}>Restore</button></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+
+      {err && <div className="alert error" style={{ marginBottom: 10 }}>{err}</div>}
+      {msg && <div className="alert success" style={{ marginBottom: 10 }}>{msg}</div>}
+      {loading && <p className="muted">Loading trash…</p>}
+
+      {!loading && (
+        <>
+          <h3 style={{ marginTop: 18 }}>Locations ({data.locations.length})</h3>
+          {data.locations.length === 0 ? <p className="muted">No deleted locations.</p> : (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Location</th><th>Category</th><th>Actions</th></tr></thead>
+                <tbody>{data.locations.map((l) => <Row key={l.locationId} type="location" item={l} />)}</tbody>
+              </table>
+            </div>
+          )}
+
+          <h3 style={{ marginTop: 22 }}>Routes ({data.routes.length})</h3>
+          {data.routes.length === 0 ? <p className="muted">No deleted routes.</p> : (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Route</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody>{data.routes.map((r) => <Row key={r.routeId} type="route" item={r} />)}</tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

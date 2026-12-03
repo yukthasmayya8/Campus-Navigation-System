@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { getLocation } from '../api.js';
 
 /**
@@ -68,12 +69,13 @@ export default function LocationDetails({ locationId, fallbackLocation = null, o
         <div className="stack sm">
           <div className="loc-card">
             {location.imageUrl && !imageFailed ? (
-              <img className="loc-card-img" src={location.imageUrl} alt={`Photo of ${location.name}`} onError={() => setImageFailed(true)} />
+              <img className="loc-card-img-full" src={location.imageUrl} alt={`Photo of ${location.name}`} onError={() => setImageFailed(true)} />
             ) : (
               <div className="loc-card-img-placeholder" role="img" aria-label={location.imageUrl ? 'Photo unavailable' : 'No photo available'}>🏢</div>
             )}
             <div className="loc-card-body">
               <div className="loc-card-name">{location.name}</div>
+              {location.category && <div className="loc-meta"><span className="chip blue">{location.category}</span></div>}
               <div className="loc-card-desc">{location.description || 'No description added yet.'}</div>
               <div className="loc-meta">
                 <span className="chip blue">📍 {Number(location.latitude).toFixed(5)}, {Number(location.longitude).toFixed(5)}</span>
@@ -81,6 +83,9 @@ export default function LocationDetails({ locationId, fallbackLocation = null, o
               </div>
             </div>
           </div>
+          <Link className="secondary" to={`/buildings/${location.locationId}`} style={{ textAlign: 'center', textDecoration: 'none' }}>
+            Open full building page
+          </Link>
           {onNavigate && (
             <button type="button" className="primary" onClick={() => onNavigate(location.locationId)}>
               Navigate to {location.name}

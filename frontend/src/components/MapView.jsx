@@ -73,7 +73,8 @@ export default function MapView({
   followChangeRef.current = onFollowMeChange;
   const locatePending = useRef(false);
   const [ready, setReady] = useState(false);
-  const [mapType, setMapType] = useState(() => (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('campus-map-type')) || mapTypeProp || defaultMapType || 'satellite');
+  const [mapType, setMapType] = useState(() => mapTypeProp || defaultMapType
+    || (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('campus-map-type')) || 'satellite');
   const fitted = useRef('');
 
   // Sync controlled prop
@@ -129,9 +130,8 @@ export default function MapView({
     const g = layers.current.places;
     g.clearLayers();
 
-    // Drone view is a plain campus-photo reference; point/location mapping is not drawn here.
-    if (mapType === 'drone') return;
-
+    // Drone view is a reference photo; markers and routes are still drawn on top
+    // so the map, list and building data stay in sync.
     locations.forEach((l) => {
       const isStart = l.locationId === startId;
       const isDest = l.locationId === destinationId;
@@ -159,9 +159,7 @@ export default function MapView({
     const g = layers.current.route;
     g.clearLayers();
 
-    // Drone view shows the plain campus photo; routes and points are omitted there.
-    if (mapType === 'drone') return;
-
+    // Drone view keeps the same route overlay as satellite/standard.
     const parts = routeParts(route);
     parts.forEach((part) => {
       if (part.length < 2) return;
@@ -194,13 +192,6 @@ export default function MapView({
   /* Device GPS marker: always the actual fix, never a building coordinate or snapped point. */
   useEffect(() => {
     if (!ready || !map.current) return;
-    // No point/location mapping in drone view; it is a plain campus-photo reference.
-    if (mapType === 'drone') {
-      if (userMarker.current) { map.current.removeLayer(userMarker.current); userMarker.current = null; }
-      if (accuracyCircle.current) { map.current.removeLayer(accuracyCircle.current); accuracyCircle.current = null; }
-      if (headingMarker.current) { map.current.removeLayer(headingMarker.current); headingMarker.current = null; }
-      return;
-    }
     if (!userPosition || !Number.isFinite(userPosition.latitude) || !Number.isFinite(userPosition.longitude)) {
       if (userMarker.current) { map.current.removeLayer(userMarker.current); userMarker.current = null; }
       if (accuracyCircle.current) { map.current.removeLayer(accuracyCircle.current); accuracyCircle.current = null; }
@@ -268,7 +259,7 @@ export default function MapView({
   /* Optional, visually distinct projection on the route (navigation state only). */
   useEffect(() => {
     if (!ready || !map.current) return;
-    if (mapType === 'drone' || !projectedPosition || !Number.isFinite(projectedPosition.latitude)) {
+    if (!projectedPosition || !Number.isFinite(projectedPosition.latitude)) {
       if (projectedMarker.current) { map.current.removeLayer(projectedMarker.current); projectedMarker.current = null; }
       return;
     }

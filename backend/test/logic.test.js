@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
 const { reverseRoute, compareRoutes, diffSnapshots, escapeLike, haversine, validLat, validLng } = require('../src/utils/geo');
+const { buildWalkingGraph, dijkstra } = require('../src/services/walkingGraph');
 const { sniffImage } = require('../src/utils/image');
 const { createApp } = require('../src/app');
 const config = require('../src/config');
@@ -94,4 +95,55 @@ test('production mailer requires SMTP instead of falling back to console', async
     config.isProd = isProd;
     config.smtpUrl = smtpUrl;
   }
+});
+
+/* ---------- walking graph: one continuous recording split at landmarks ---------- */
+const M = 1 / 111320;
+const pt = (m) => ({ latitude: 13 + m * M, longitude: 74 });
+const nodeFor = (graph, locationId) => graph.nodes.find((n) => Number(n.locationId) === Number(locationId));
+const continuous = {
+  routeId: 1,
+  directionality: 'bidirectional',
+  points: [0, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300, 325, 350, 375, 400].map(pt),
+  waypoints: [
+    { locationId: 2, latitude: pt(100).latitude, longitude: pt(100).longitude },
+    { locationId: 3, latitude: pt(200).latitude, longitude: pt(200).longitude },
+    { locationId: 4, latitude: pt(300).latitude, longitude: pt(300).longitude },
+  ],
+  sourceLocation: { locationId: 1, ...pt(0) },
+  destinationLocation: { locationId: 5, ...pt(400) },
+};
+const graph = buildWalkingGraph([continuous]);
+const routeBetween = (from, to) => {
+  const a = nodeFor(graph, from); const b = nodeFor(graph, to);
+  assert.ok(a && b, `landmark ${from} or ${to} missing from graph`);
+  return dijkstra(graph.nodes, graph.edges, a.id, b.id);
+};
+
+test('one continuous recording split at landmarks enables A→E, E→A, B→D, D→B, C→E, E→C', () => {
+  const cases = [[1, 5], [5, 1], [2, 4], [4, 2], [3, 5], [5, 3]];
+  for (const [from, to] of cases) {
+    const r = routeBetween(from, to);
+    assert.ok(r, `${from}→${to} should be connected`);
+    assert.ok(r.distance > 50, `${from}→${to} should have real walking distance`);
+    assert.ok(r.geometry.length >= 2, `${from}→${to} should return recorded geometry`);
+  }
+});
+
+test('one-way recording does not invent a reverse journey', () => {
+  const oneWay = buildWalkingGraph([{ ...continuous, directionality: 'one_way' }]);
+  const a = oneWay.nodes.find((n) => n.locationId === 1);
+  const e = oneWay.nodes.find((n) => n.locationId === 5);
+  assert.ok(dijkstra(oneWay.nodes, oneWay.edges, a.id, e.id));
+  assert.strictEqual(dijkstra(oneWay.nodes, oneWay.edges, e.id, a.id), null);
+});
+
+test('disconnected recorded paths are not joined just because they are near', () => {
+  const separate = buildWalkingGraph([
+    { ...continuous, routeId: 1, points: [0, 50, 100].map(pt), waypoints: [], sourceLocation: { locationId: 1, ...pt(0) }, destinationLocation: { locationId: 2, ...pt(100) } },
+    { ...continuous, routeId: 2, points: [500, 550, 600].map(pt), waypoints: [], sourceLocation: { locationId: 3, ...pt(500) }, destinationLocation: { locationId: 4, ...pt(600) } },
+  ]);
+  const a = separate.nodes.find((n) => n.locationId === 1);
+  const d = separate.nodes.find((n) => n.locationId === 4);
+  assert.strictEqual(dijkstra(separate.nodes, separate.edges, a.id, d.id), null);
 });

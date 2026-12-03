@@ -28,7 +28,11 @@ router.get('/routes', asyncHandler(async (req, res) => {
   const q = z.object({ from: id, to: id }).safeParse(req.query);
   if (!q.success) throw badRequest('Query parameters "from" and "to" must be location IDs');
   const result = await routes.getEligibleRoutes(q.data.from, q.data.to);
-  res.json({ ...result, message: result.message || (result.graphRoute ? 'Graph route available (see items for details).' : undefined) });
+  res.json({
+    items: result.items || [],
+    graphRoute: result.graphRoute || null,
+    message: result.message || (result.graphRoute ? 'A path is available via the verified walking network.' : undefined),
+  });
 }));
 
 // One-shot download for the offline cache: all active locations + all eligible routes with full geometry.

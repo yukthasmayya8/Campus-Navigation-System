@@ -29,7 +29,7 @@ function createApp() {
   });
 
   app.use('/api', limiter(60 * 1000, 300, 'Too many requests. Please slow down.'));
-  app.use('/api/auth/login', limiter(15 * 60 * 1000, 10, 'Too many login attempts. Try again in 15 minutes.'));
+  app.use('/api/auth/login', limiter(15 * 60 * 1000, config.loginRateLimitMax, 'Too many login attempts. Try again in 15 minutes.'));
   app.use('/api/auth/forgot-password', limiter(60 * 60 * 1000, 5, 'Too many reset requests. Try again later.'));
   app.use('/api/auth/reset-password', limiter(60 * 60 * 1000, 10, 'Too many attempts. Try again later.'));
 

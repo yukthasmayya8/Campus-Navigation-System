@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  adminRoutesList, getRoute, publishRoute, deactivateRoute, reactivateRoute, discardRoute, trashRoute, updateRoute, errorMessage,
+  adminRoutesList, getRoute, publishRoute, deactivateRoute, reactivateRoute, discardRoute, deleteRoute, approveRoute, trashRoute, updateRoute, errorMessage,
+
 } from '../../api.js';
 import { formatDistance, GAP_AFTER_MS } from '../../lib/geo.js';
 import MapView from '../MapView.jsx';
@@ -51,6 +52,14 @@ export default function RouteManager({ user, onChange }) {
     } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
   }
 
+  async function openPreview(route) {
+    setErr(''); setBusy(true);
+    try {
+      const detail = await getRoute(route.routeId);
+      setPreview({ route, detail });
+    } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+  }
+
   async function saveEdit() {
     if (!editing) return;
     setBusy(true); setErr(''); setMsg('');
@@ -74,7 +83,7 @@ export default function RouteManager({ user, onChange }) {
   async function changeStatus(route, action) {
     setErr(''); setMsg('');
     let gapCount = 0;
-    if (action === 'publish') {
+    if (action === 'publish' || action === 'approve') {
       setBusy(true);
       try {
         const detail = await getRoute(route.routeId);
@@ -92,20 +101,19 @@ export default function RouteManager({ user, onChange }) {
     const gapWarning = gapCount
       ? `\n\n⚠ ${gapCount} GPS gap${gapCount === 1 ? '' : 's'} detected. A straight line is never drawn across a gap, so publishing this recording is an explicit data-quality decision.`
       : '';
-    const actionLabel = action === 'publish' ? 'Publish'
-      : action === 'discard' ? 'Discard permanently'
-        : action === 'deactivate' ? 'Deactivate'
-          : action === 'trash' ? 'Move to Trash' : 'Reactivate';
-    const retentionNote = action === 'trash' ? '\n\nThis route can be restored for 60 days before permanent deletion.' : '';
-    if (!window.confirm(`${actionLabel} “${route.routeName}”?${gapWarning}${retentionNote}`)) return;
-    setBusy(true); setErr(''); setMsg('');
+    const verb = action === 'publish' ? 'Publish' : action === 'approve' ? 'Approve and publish'
+      : action === 'delete' ? 'Move to trash' : action === 'discard' ? 'Discard'
+        : action === 'deactivate' ? 'Deactivate' : 'Reactivate';
+    if (!window.confirm(`${verb} “${route.routeName}”?${gapWarning}`)) return;    setBusy(true); setErr(''); setMsg('');
     try {
       if (action === 'publish') await publishRoute(route.routeId, route.versionNumber, gapCount > 0);
+      else if (action === 'approve') await approveRoute(route.routeId, route.versionNumber, gapCount > 0);
       else if (action === 'deactivate') await deactivateRoute(route.routeId, route.versionNumber);
       else if (action === 'reactivate') await reactivateRoute(route.routeId, route.versionNumber);
+      else if (action === 'delete') await deleteRoute(route.routeId, route.versionNumber);
       else if (action === 'discard') await discardRoute(route.routeId);
       else if (action === 'trash') await trashRoute(route.routeId, route.versionNumber);
-      setMsg(action === 'discard' ? 'Draft discarded.' : action === 'trash' ? 'Route moved to Trash for 60 days.' : `Route ${action === 'publish' ? 'published' : `${action}d`}.`);
+      setMsg(action === 'discard' ? 'Draft discarded.' : (action === 'delete' || action === 'trash') ? 'Route moved to trash.' : `Route ${action === 'publish' || action === 'approve' ? 'published' : `${action}d`}.`);
       await load();
       onChange?.();
     } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
@@ -161,12 +169,15 @@ export default function RouteManager({ user, onChange }) {
                       {r.status === 'draft' && (
                         <>
                           <button type="button" className="primary" style={{ width: 'auto' }} onClick={() => changeStatus(r, 'publish')} disabled={busy || (r.pointCount != null && r.pointCount < 2)}>Publish</button>
+                          {user?.role === 'super_admin' && (
+                            <button type="button" className="primary" style={{ width: 'auto' }} onClick={() => changeStatus(r, 'approve')} disabled={busy || (r.pointCount != null && r.pointCount < 2)}>Approve</button>
+                          )}
                           <button type="button" className="danger" onClick={() => changeStatus(r, 'discard')} disabled={busy}>Discard</button>
                         </>
                       )}
                       {r.status === 'active' && <button type="button" className="danger" onClick={() => changeStatus(r, 'deactivate')} disabled={busy}>Deactivate</button>}
                       {r.status === 'inactive' && <button type="button" className="secondary" onClick={() => changeStatus(r, 'reactivate')} disabled={busy}>Reactivate</button>}
-                      <button type="button" className="danger" onClick={() => changeStatus(r, 'trash')} disabled={busy}>Move to Trash</button>
+                      {r.status !== 'draft' && <button type="button" className="danger" onClick={() => changeStatus(r, 'delete')} disabled={busy}>Delete</button>}
                       <button type="button" onClick={() => setHistory(r)}>History</button>
                     </div>
                   </td>

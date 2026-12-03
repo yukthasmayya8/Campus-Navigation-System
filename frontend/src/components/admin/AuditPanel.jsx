@@ -10,6 +10,9 @@ const summarize = (value) => {
 export default function AuditPanel() {
   const [type, setType] = useState('');
   const [entityId, setEntityId] = useState('');
+  const [action, setAction] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -25,6 +28,9 @@ export default function AuditPanel() {
       const data = await getAuditLogs({
         entityType: type || undefined,
         entityId: entityId.trim() || undefined,
+        action: action.trim() || undefined,
+        from: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
+        to: to ? new Date(`${to}T23:59:59`).toISOString() : undefined,
         limit: reset ? 20 : 20,
         offset: reset ? 0 : items.length,
       });
@@ -64,6 +70,18 @@ export default function AuditPanel() {
           onChange={(e) => setEntityId(e.target.value.replace(/\D/g, ''))}
           aria-label="Filter by entity ID"
         />
+        <input
+          placeholder="Action contains… (e.g. delete)"
+          value={action}
+          onChange={(e) => setAction(e.target.value)}
+          aria-label="Filter by action"
+        />
+        <label className="muted" style={{ fontSize: 12 }}>From
+          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
+        </label>
+        <label className="muted" style={{ fontSize: 12 }}>To
+          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
+        </label>
         <button type="button" onClick={() => load(true)} style={{ flex: '0 0 auto' }}>Apply</button>
       </div>
 
@@ -78,7 +96,7 @@ export default function AuditPanel() {
             <span className="muted" style={{ fontSize: 12 }}>{new Date(a.timestamp).toLocaleString()}</span>
           </div>
           <div className="muted" style={{ fontSize: 12.5 }}>
-            {a.entityType} #{a.entityId ?? '—'} · administrator #{a.administratorId ?? '—'}
+            {a.entityType} #{a.entityId ?? '—'} · {a.administratorName ? `${a.administratorName} (#${a.administratorId})` : `administrator #${a.administratorId ?? '—'}`}
           </div>
           {(a.previousData || a.newData) && (
             <details style={{ marginTop: 6 }}>

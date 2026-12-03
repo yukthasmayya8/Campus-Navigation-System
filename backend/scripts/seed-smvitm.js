@@ -19,36 +19,42 @@ const { withTransaction, close } = require('../src/db');
 const BUILDINGS = [
   {
     name: 'Main Academic Block',
+    category: 'Academic',
     description: 'Central academic and administrative block at SMVITM with classrooms, faculty offices, seminar spaces, and administrative services. Facilities: classrooms, offices, washrooms, drinking water.',
     latitude: 13.2548,
     longitude: 74.7852,
   },
   {
     name: 'Central Library',
+    category: 'Library',
     description: 'SMVITM central library providing books, journals, digital resources, and reading areas for students and staff. Facilities: reading hall, reference section, Wi-Fi, study tables.',
     latitude: 13.2553,
     longitude: 74.7858,
   },
   {
     name: 'Canteen',
+    category: 'Food',
     description: 'Campus canteen serving meals, snacks, and beverages during college hours. Facilities: seating area, food counters, drinking water.',
     latitude: 13.2542,
     longitude: 74.7847,
   },
   {
     name: 'Computer Science & Engineering Block',
+    category: 'Academic',
     description: 'Department block for Computer Science and allied programs with labs and faculty rooms. Facilities: computer labs, classrooms, project lab, faculty cabins.',
     latitude: 13.2559,
     longitude: 74.7862,
   },
   {
     name: 'Administrative Office Block',
+    category: 'Admin',
     description: 'Administrative offices supporting admissions, accounts, student services, and management functions. Facilities: reception, accounts, student support, records.',
     latitude: 13.2546,
     longitude: 74.7860,
   },
   {
     name: 'Sports & Activity Area',
+    category: 'Sports',
     description: 'Open sports and student activity area used for outdoor games and campus events. Facilities: play area, open grounds, seating nearby.',
     latitude: 13.2538,
     longitude: 74.7842,
@@ -149,14 +155,14 @@ async function upsertLocation(client, b, userId) {
     const before = await client.query('SELECT * FROM locations WHERE location_id=$1 FOR UPDATE', [id]);
     const cur = before.rows[0];
     await client.query(
-      `UPDATE locations SET description=$2, latitude=$3, longitude=$4, status='active',
+      `UPDATE locations SET description=$2, category=$3, latitude=$4, longitude=$5, status='active',
               version_number=version_number+1, updated_at=now() WHERE location_id=$1`,
-      [id, b.description, b.latitude, b.longitude]
+      [id, b.description, b.category || 'Other', b.latitude, b.longitude]
     );
     const after = await client.query('SELECT * FROM locations WHERE location_id=$1', [id]);
     const snap = {
       locationId: id, name: after.rows[0].name, description: after.rows[0].description,
-      latitude: after.rows[0].latitude, longitude: after.rows[0].longitude,
+      category: after.rows[0].category, latitude: after.rows[0].latitude, longitude: after.rows[0].longitude,
       imageUrl: after.rows[0].image_url, status: after.rows[0].status,
     };
     await client.query(
@@ -168,9 +174,9 @@ async function upsertLocation(client, b, userId) {
   }
 
   const ins = await client.query(
-    `INSERT INTO locations (name, description, latitude, longitude, status)
-     VALUES ($1,$2,$3,$4,'active') RETURNING location_id, version_number, image_url`,
-    [b.name, b.description, b.latitude, b.longitude]
+    `INSERT INTO locations (name, description, category, latitude, longitude, status)
+     VALUES ($1,$2,$3,$4,$5,'active') RETURNING location_id, version_number, image_url`,
+    [b.name, b.description, b.category || 'Other', b.latitude, b.longitude]
   );
   const loc = ins.rows[0];
   const snap = {
