@@ -157,3 +157,8 @@ ALTER TABLE locations ADD COLUMN IF NOT EXISTS survey_duration_seconds INTEGER N
 -- Survey method and both-session history (a re-survey is a versioned, audited edit).
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS survey_method TEXT NULL CHECK (survey_method IS NULL OR length(btrim(survey_method)) BETWEEN 1 AND 120);
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS survey_sessions JSONB NULL;
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ NULL;
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ NULL;
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS trashed_by_location_id BIGINT NULL REFERENCES locations(location_id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS locations_deleted_at_idx ON locations (deleted_at) WHERE deleted_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS routes_deleted_at_idx ON routes (deleted_at) WHERE deleted_at IS NOT NULL;

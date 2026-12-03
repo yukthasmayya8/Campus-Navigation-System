@@ -5,7 +5,7 @@ import { getLocation } from '../api.js';
  * Public location details (no login required).
  * Props: locationId, onNavigate(id), onClose()
  */
-export default function LocationDetails({ locationId, onNavigate, onClose }) {
+export default function LocationDetails({ locationId, fallbackLocation = null, onNavigate, onClose }) {
   const [state, setState] = useState({ status: 'idle', location: null, error: '' });
   const [imageFailed, setImageFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -22,13 +22,17 @@ export default function LocationDetails({ locationId, onNavigate, onClose }) {
       .then((location) => { if (!ignore) setState({ status: 'success', location, error: '' }); })
       .catch((err) => {
         if (ignore) return;
+        if (fallbackLocation) {
+          setState({ status: 'success', location: fallbackLocation, error: '' });
+          return;
+        }
         const message = err?.status === 404 ? 'This location is not available.'
           : err?.code === 'NETWORK' ? 'Cannot reach the server. Check your connection.'
             : err?.message || 'Something went wrong. Try again.';
         setState({ status: 'error', location: null, error: message });
       });
     return () => { ignore = true; };
-  }, [locationId, reloadKey]);
+  }, [locationId, fallbackLocation, reloadKey]);
 
   const { status, location, error } = state;
 

@@ -6,9 +6,36 @@ Commit: `3a0e024`
 
 A full-stack campus navigation platform for **Shri Madhwa Vadiraja Institute of Technology and Management (SMVITM), Bantakal, Karnataka**.
 
-The system provides graph-based building discovery, verified pedestrian routes dynamically calculated from a connected walking network, live GPS guidance, an administrator console, offline public reads, and version-controlled campus data.
+## Version 2.0 — Release Candidate
 
-**Key Improvement**: Recorded walking paths are transformed into a connected graph. One recording of `Library → Department → Playground → Canteen` automatically enables routes between all connected buildings — `Library → Canteen`, `Canteen → Library`, `Department → Canteen`, `Playground → Library` — without requiring separate recordings for each combination.
+The second major release of the SMVITM Campus Navigation System builds on the stable 1.0 foundation with improved building discovery, more reliable graph-based route planning, and expanded administrative tools for managing campus locations and walking routes.
+
+### Features
+
+- Explore campus buildings through a clearer directory and details view, with photos displayed without cropping.
+- Plan and follow GPS-based pedestrian navigation using published walking routes and connected recorded paths, including intermediate waypoints and route alternatives.
+- View live GPS status during map use and navigation. Building identification remains approximate unless verified building boundaries are available.
+- Manage locations on standard or satellite maps, with automatic GPS assistance when adding a location.
+- Move locations and routes to Trash and restore them within 60 days. Routes associated with a trashed location are restored with that location.
+- Continue using supported cached public data while offline, with separate administrative access.
+
+### Technology
+
+React, Leaflet, Node.js, Express, Neon PostgreSQL with PostGIS; deployed on Netlify and Render.
+
+### Scope and limitations
+
+Navigation is based on recorded and published pedestrian paths; the system does not invent a connection when a verified graph route is unavailable. GPS accuracy depends on device and environmental conditions. Building-boundary mapping and precise building-entry detection are not included, and indoor, floor-level, and room-level navigation are not supported. Field validation may be needed to improve location accuracy.
+
+Items in Trash are retained for 60 days, after which they are permanently removed by scheduled cleanup.
+
+### Links
+
+- [Application](https://campus-navigation-system-smvitm.netlify.app)
+- [Backend health](https://campus-navigation-system-5bj3.onrender.com/api/health)
+- [Source code](https://github.com/yukthasmayya8/Campus-Navigation-System)
+
+Developed as a campus-focused technical project for Shri Madhwa Vadiraja Institute of Technology and Management (SMVITM), Bantakal.
 
 [![Backend](https://img.shields.io/badge/Backend-Render-46E3B7)](https://campus-navigation-system-5bj3.onrender.com/api/health)
 [![Frontend](https://img.shields.io/badge/Frontend-Netlify-black)](https://campus-navigation-system-smvitm.netlify.app)

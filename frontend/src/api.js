@@ -147,6 +147,7 @@ export const createLocation = (body) => api('/admin/locations', { method: 'POST'
 export const updateLocation = (id, body) => api(`/admin/locations/${id}`, { method: 'PUT', body });
 export const deactivateLocation = (id, expectedVersion) => api(`/admin/locations/${id}/deactivate`, { method: 'POST', body: { expectedVersion } });
 export const reactivateLocation = (id, expectedVersion) => api(`/admin/locations/${id}/reactivate`, { method: 'POST', body: { expectedVersion } });
+export const trashLocation = (id, expectedVersion) => api(`/admin/locations/${id}`, { method: 'DELETE', body: { expectedVersion } });
 export const nearbyLocations = (lat, lng) => api(`/admin/locations/nearby${qs({ lat, lng })}`);
 export const adminLocationSuggestions = (params = {}) => api(`/admin/location-suggestions${qs(params)}`).then((d) => d.items ? d : d);
 export const getLocationSuggestion = (id) => api(`/admin/location-suggestions/${id}`);
@@ -214,6 +215,10 @@ export const publishRoute = (id, expectedVersion, acknowledgeGaps = false) => ap
 export const deactivateRoute = (id, expectedVersion) => api(`/admin/routes/${id}/deactivate`, { method: 'POST', body: { expectedVersion } });
 export const reactivateRoute = (id, expectedVersion) => api(`/admin/routes/${id}/reactivate`, { method: 'POST', body: { expectedVersion } });
 export const discardRoute = (id) => api(`/admin/routes/${id}`, { method: 'DELETE' });
+export const trashRoute = (id, expectedVersion) => api(`/admin/routes/${id}/trash`, { method: 'POST', body: { expectedVersion } });
+export const getAdminTrash = () => api('/admin/trash');
+export const restoreTrashedLocation = (id) => api(`/admin/trash/locations/${id}/restore`, { method: 'POST', body: {} });
+export const restoreTrashedRoute = (id) => api(`/admin/trash/routes/${id}/restore`, { method: 'POST', body: {} });
 
 /* ── Admin: version history ───────────────────────────────────────────────── */
 const historyBase = (type, id) => `/admin/${type === 'route' ? 'routes' : 'locations'}/${id}/versions`;
