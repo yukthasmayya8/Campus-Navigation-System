@@ -27,8 +27,8 @@ router.get('/locations/:id', asyncHandler(async (req, res) => res.json(await loc
 router.get('/routes', asyncHandler(async (req, res) => {
   const q = z.object({ from: id, to: id }).safeParse(req.query);
   if (!q.success) throw badRequest('Query parameters "from" and "to" must be location IDs');
-  const items = await routes.getEligibleRoutes(q.data.from, q.data.to);
-  res.json({ items, message: items.message || (items.graphRoute ? 'Graph route available (see items for details).' : undefined) });
+  const result = await routes.getEligibleRoutes(q.data.from, q.data.to);
+  res.json({ ...result, message: result.message || (result.graphRoute ? 'Graph route available (see items for details).' : undefined) });
 }));
 
 // One-shot download for the offline cache: all active locations + all eligible routes with full geometry.
