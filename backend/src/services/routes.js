@@ -405,7 +405,7 @@ async function calculateGraphRoute(fromId, toId) {
   const { rows: locRows } = await query(
     `SELECT location_id, name, latitude, longitude, geom FROM locations
       WHERE location_id = ANY($1::bigint[]) AND status='active' AND deleted_at IS NULL`,
-    [fromId, toId]
+    [[fromId, toId]]
   );
   const locationMap = {};
   for (const loc of locRows) {
