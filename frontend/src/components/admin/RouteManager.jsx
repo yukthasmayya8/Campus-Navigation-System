@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  adminRoutesList, getRoute, publishRoute, deactivateRoute, reactivateRoute, discardRoute, deleteRoute, approveRoute, updateRoute, errorMessage,
+  adminRoutesList, getRoute, publishRoute, deactivateRoute, reactivateRoute, discardRoute, deleteRoute, approveRoute, trashRoute, updateRoute, errorMessage,
+
 } from '../../api.js';
 import { formatDistance, GAP_AFTER_MS } from '../../lib/geo.js';
 import MapView from '../MapView.jsx';
@@ -103,8 +104,7 @@ export default function RouteManager({ user, onChange }) {
     const verb = action === 'publish' ? 'Publish' : action === 'approve' ? 'Approve and publish'
       : action === 'delete' ? 'Move to trash' : action === 'discard' ? 'Discard'
         : action === 'deactivate' ? 'Deactivate' : 'Reactivate';
-    if (!window.confirm(`${verb} “${route.routeName}”?${gapWarning}`)) return;
-    setBusy(true); setErr(''); setMsg('');
+    if (!window.confirm(`${verb} “${route.routeName}”?${gapWarning}`)) return;    setBusy(true); setErr(''); setMsg('');
     try {
       if (action === 'publish') await publishRoute(route.routeId, route.versionNumber, gapCount > 0);
       else if (action === 'approve') await approveRoute(route.routeId, route.versionNumber, gapCount > 0);
@@ -112,7 +112,8 @@ export default function RouteManager({ user, onChange }) {
       else if (action === 'reactivate') await reactivateRoute(route.routeId, route.versionNumber);
       else if (action === 'delete') await deleteRoute(route.routeId, route.versionNumber);
       else if (action === 'discard') await discardRoute(route.routeId);
-      setMsg(action === 'discard' ? 'Draft discarded.' : action === 'delete' ? 'Route moved to trash.' : `Route ${action === 'publish' || action === 'approve' ? 'published' : `${action}d`}.`);
+      else if (action === 'trash') await trashRoute(route.routeId, route.versionNumber);
+      setMsg(action === 'discard' ? 'Draft discarded.' : (action === 'delete' || action === 'trash') ? 'Route moved to trash.' : `Route ${action === 'publish' || action === 'approve' ? 'published' : `${action}d`}.`);
       await load();
       onChange?.();
     } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }

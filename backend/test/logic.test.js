@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
-const { reverseRoute, compareRoutes, diffSnapshots, escapeLike, validLat, validLng } = require('../src/utils/geo');
+const { reverseRoute, compareRoutes, diffSnapshots, escapeLike, haversine, validLat, validLng } = require('../src/utils/geo');
 const { buildWalkingGraph, dijkstra } = require('../src/services/walkingGraph');
 const { sniffImage } = require('../src/utils/image');
 const { createApp } = require('../src/app');
@@ -34,6 +34,11 @@ test('escapeLike neutralises wildcards', () => assert.strictEqual(escapeLike('50
 test('coordinate validators', () => {
   assert.ok(validLat(90) && !validLat(91) && !validLat(NaN) && !validLat('1'));
   assert.ok(validLng(-180) && !validLng(181) && !validLng(Infinity));
+});
+test('haversine reports campus-scale distances in metres', () => {
+  const distance = haversine({ lat: 13.2548, lng: 74.7852 }, { lat: 13.2558, lng: 74.7852 });
+  assert.ok(distance > 110 && distance < 112);
+  assert.strictEqual(haversine({ lat: 13, lng: 74 }, { lat: 13, lng: 74 }), 0);
 });
 test('sniffImage checks content, not extension', () => {
   assert.strictEqual(sniffImage(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])).ext, 'jpg');

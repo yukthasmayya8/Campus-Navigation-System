@@ -12,6 +12,7 @@ const suggestions = require('../services/locationSuggestions');
 const users = require('../services/users');
 const { buildWalkingGraphFromPublished } = require('../services/routes');
 const { saveImage } = require('../services/storage');
+const trash = require('../services/trash');
 
 const { z, id } = S;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxImageBytes, files: 1 } });
@@ -123,6 +124,13 @@ for (const kind of ['publish', 'deactivate', 'reactivate']) {
 router.post('/routes/:id/approve', requireSuperAdmin, asyncHandler(async (req, res) => {
   const body = S.statusChange.parse(req.body);
   res.json(await routes.approve(req.user, id.parse(req.params.id), body.expectedVersion, body));
+}));
+router.post('/routes/:id/trash', requireAdmin, asyncHandler(async (req, res) => {
+  const routeId = id.parse(req.params.id);
+  const detail = await routes.getAdmin(routeId);
+  if (detail.status === 'draft') return res.json(await routes.discardDraft(req.user, routeId));
+  const expected = S.expected.parse(req.body).expectedVersion;
+  return res.json(await routes.softDelete(req.user, routeId, expected));
 }));
 router.delete('/routes/:id', requireAdmin, asyncHandler(async (req, res) => {
   const routeId = id.parse(req.params.id);

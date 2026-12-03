@@ -30,8 +30,7 @@ export default function AdminHome() {
       { key: 'trash', label: '🗑️ Trash' },
       { key: 'audit', label: '📋 Audit log' },
       { key: 'accounts', label: '👤 Accounts' },
-    ] : []),
-  ];
+    ] : []),  ];
 
   useEffect(() => {
     me()

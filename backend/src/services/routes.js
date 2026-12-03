@@ -301,7 +301,8 @@ async function listTrash() {
        (SELECT count(*) FROM route_points p WHERE p.route_id = routes.route_id) AS point_count,
        (SELECT ST_Length(ST_MakeLine(p.geom::geometry ORDER BY p.sequence_number)::geography) FROM route_points p WHERE p.route_id = routes.route_id) AS distance_m
        FROM routes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`);
-  return rows.map((r) => ({ ...mapRoute(r), pointCount: r.point_count }));
+  const days = Math.max(1, Number(config.trashRetentionDays) || 30);
+  return rows.map((r) => ({ ...mapRoute(r), pointCount: r.point_count, expiresAt: r.deleted_at ? new Date(new Date(r.deleted_at).getTime() + days * 86400000).toISOString() : null }));
 }
 
 async function restoreDeleted(user, id) {
@@ -474,11 +475,37 @@ async function calculateGraphRoute(fromId, toId) {
   // Enhance result with location names and format
   const pathGeometry = result.geometry.length > 0 ? result.geometry : null;
 
+  const routeIds = [...new Set(result.edges.map((edge) => edge.routeId).filter((routeId) => routeId != null))];
+  let waypoints = [];
+  if (routeIds.length && pathGeometry?.length) {
+    const { rows } = await query(
+      `SELECT DISTINCT rw.location_id, l.name, l.latitude, l.longitude
+         FROM route_waypoints rw JOIN locations l ON l.location_id=rw.location_id
+        WHERE rw.route_id=ANY($1::bigint[]) AND l.status='active' AND l.deleted_at IS NULL`,
+      [routeIds]);
+    waypoints = rows.map((row) => {
+      let nearestIndex = -1; let nearestDistance = Infinity;
+      pathGeometry.forEach((point, index) => {
+        const distance = haversine({ lat: point.latitude, lng: point.longitude }, { lat: row.latitude, lng: row.longitude });
+        if (distance < nearestDistance) { nearestDistance = distance; nearestIndex = index; }
+      });
+      return nearestDistance <= config.graphMaxSnapM
+        ? { locationId: row.location_id, name: row.name, index: nearestIndex }
+        : null;
+    }).filter(Boolean).sort((a, b) => a.index - b.index)
+      .map(({ locationId, name }, index) => ({ locationId, name, sequenceNumber: index + 1 }));
+  }
+
   return {
     nodes: result.nodes,
     edges: result.edges,
     distance: result.distance,
     geometry: pathGeometry,
+    waypoints,
+    sourceEntrance: { latitude: graph.nodes[sourceNode].lat, longitude: graph.nodes[sourceNode].lng },
+    destinationEntrance: { latitude: graph.nodes[destNode].lat, longitude: graph.nodes[destNode].lng },
+    sourceDistanceMeters: Math.round(locationToNode[fromId].distance),
+    destinationDistanceMeters: Math.round(locationToNode[toId].distance),
     sourceLocationId: fromId,
     destinationLocationId: toId,
     sourceName: locationMap[fromId] ? locationMap[fromId].name : '',
@@ -513,4 +540,4 @@ async function getEligibleRoutes(fromId, toId) {
   return { items: [], message: 'No verified route is currently available between these locations.' };
 }
 
-module.exports = { publishedForOffline, alternatives, listAdmin, getAdmin, createDraft, appendPoints, update, changeStatus, discardDraft, softDelete, listTrash, restoreDeleted, purgeDeleted, approve, restore, history, getVersion, compare, buildWalkingGraphFromPublished, calculateGraphRoute, getEligibleRoutes };
+module.exports = { publishedForOffline, alternatives, listAdmin, getAdmin, createDraft, appendPoints, update, changeStatus, discardDraft, softDelete, moveToTrash: softDelete, listTrash, restoreDeleted, restoreFromTrash: restoreDeleted, purgeDeleted, approve, restore, history, getVersion, compare, buildWalkingGraphFromPublished, calculateGraphRoute, getEligibleRoutes };

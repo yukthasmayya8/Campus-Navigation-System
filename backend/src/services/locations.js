@@ -220,7 +220,8 @@ async function softDelete(user, id, expected) {
 async function listTrash() {
   const { rows } = await query(
     `SELECT ${COLS} FROM locations WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`);
-  return rows.map(toLocation);
+  const days = Math.max(1, Number(config.trashRetentionDays) || 30);
+  return rows.map((r) => ({ ...toLocation(r), expiresAt: r.deleted_at ? new Date(new Date(r.deleted_at).getTime() + days * 86400000).toISOString() : null }));
 }
 
 async function restoreDeleted(user, id) {
@@ -288,4 +289,4 @@ async function compare(id, a, b) {
   return { from: a, to: b, changes: diffSnapshots(va.snapshot, vb.snapshot) };
 }
 
-module.exports = { nearestActive, listActive, getActive, searchActive, listAll, getAny, create, update, setStatus, restore, softDelete, listTrash, restoreDeleted, purgeDeleted, history, getVersion, compare, findNearby, toLocation };
+module.exports = { nearestActive, listActive, getActive, searchActive, listAll, getAny, create, update, setStatus, restore, softDelete, moveToTrash: softDelete, listTrash, restoreDeleted, restoreFromTrash: restoreDeleted, purgeDeleted, history, getVersion, compare, findNearby, toLocation };

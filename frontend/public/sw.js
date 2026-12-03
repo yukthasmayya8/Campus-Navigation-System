@@ -1,7 +1,7 @@
 /* Service worker (needs HTTPS or localhost). App data lives in IndexedDB (src/lib/offline.js);
    this file caches the app shell, built assets, and map tiles the user has actually viewed.
    It never bulk-downloads tiles (the public OpenStreetMap tile servers forbid that). */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL = `campus-shell-${VERSION}`;
 const ASSETS = `campus-assets-${VERSION}`;
 const TILES = `campus-tiles-${VERSION}`;

@@ -52,6 +52,7 @@ export default function PublicPage() {
   // Public data and panel state.
   const [locations, setLocations] = useState([]);
   const [detailsId, setDetailsId] = useState(null);
+  const [browseMode, setBrowseMode] = useState(false);
   const [sheet, setSheet] = useState('peek');
   const [allRoutes, setAllRoutes] = useState([]);
   const [debugEnabled, setDebugEnabled] = useState(() => isDebugEnabled());
@@ -492,7 +493,8 @@ export default function PublicPage() {
       || locationsRef.current.find((l) => l.locationId === destSelRef.current?.id);
     tracker.current = new PathTracker(route.points || [], {
       segments, offPathMeters: OFFPATH_M, offPathFixes: OFFPATH_FIXES, arrivalMeters: ARRIVAL_M,
-      destinationEntrance: destLoc ? { latitude: destLoc.latitude, longitude: destLoc.longitude } : null,
+      destinationEntrance: route.navigationDestinationEntrance || route.destinationEntrance
+        || (destLoc ? { latitude: destLoc.latitude, longitude: destLoc.longitude } : null),
     });
     try {
       sessionStorage.setItem(ACTIVE_ROUTE_KEY, JSON.stringify({
@@ -670,7 +672,8 @@ export default function PublicPage() {
           routeName: 'Walking network path',
           points: graphRoute.geometry || [],
           segments: [graphRoute.geometry || []],
-          waypoints: [],
+          waypoints: graphRoute.waypoints || [],
+          navigationDestinationEntrance: graphRoute.destinationEntrance || null,
           distanceMeters: graphRoute.distance || 0,
           hasStairs: null,
           hasRamp: null,
@@ -729,6 +732,7 @@ export default function PublicPage() {
     resetPlanning();
     setDestSel(itemFor(loc));
     setDetailsId(null);
+    setBrowseMode(false);
     setSheet('half');
   }
 
@@ -783,9 +787,69 @@ export default function PublicPage() {
   // GPS course while moving (>1 m/s), otherwise device orientation; no cone if neither.
   const headingInfo = chooseHeading(rawGps, compass.heading);
 
+  const buildingDirectory = () => (
+    <div>
+      <div className="chip-row" role="group" aria-label="Filter by category">
+        {categories.map((c) => (
+          <button key={c} type="button" className={`chip-btn${category === c ? ' active' : ''}`} onClick={() => setCategory(c)}>
+            {{ All:'🗂️', Academic:'🎓', Library:'📚', Food:'🍽️', Admin:'🏛️', Sports:'⚽', Other:'📍' }[c] || '📍'} {c}
+          </button>
+        ))}
+      </div>
+      {locations.length === 0 && !loadError && (
+        <div className="skeleton-list">{[1,2,3].map((i) => <div key={i} className="skeleton-card" />)}</div>
+      )}
+      {locations.length > 0 && visible.length === 0 && (
+        <div className="empty-state">
+          <div className="empty-icon">🏢</div>
+          <div>No buildings in this category yet.</div>
+        </div>
+      )}
+      <div className="building-list">
+        {visible.map((l) => (
+          <button
+            key={l.locationId}
+            type="button"
+            className="building-card"
+            onClick={() => {
+              setDetailsId(l.locationId);
+              setLanded(true);
+              setSheet('half');
+            }}
+          >
+            <b>{l.name}</b>
+            <span>{inferCategory(l)}{l.description ? ` · ${l.description.slice(0, 80)}${l.description.length > 80 ? '…' : ''}` : ''}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
   const sheetBody = () => {
     if (detailsOpen) {
-      return <LocationDetails locationId={detailsId} onNavigate={navigateFromDetails} onClose={() => setDetailsId(null)} />;
+      return (
+        <LocationDetails
+          locationId={detailsId}
+          fallbackLocation={locations.find((l) => String(l.locationId) === String(detailsId)) || null}
+          onNavigate={navigateFromDetails}
+          onClose={() => setDetailsId(null)}
+        />
+      );
+    }
+
+    if (browseMode) {
+      return (
+        <div className="stack">
+          <div className="sheet-head">
+            <div>
+              <div className="sheet-title">Explore campus buildings</div>
+              <div className="sheet-sub">Choose a place to view its photo, information and directions.</div>
+            </div>
+            <button type="button" className="icon ghost" onClick={() => { setBrowseMode(false); setLanded(false); }} aria-label="Back to welcome screen">←</button>
+          </div>
+          {buildingDirectory()}
+        </div>
+      );
     }
 
     if (!landed) {
@@ -983,8 +1047,7 @@ export default function PublicPage() {
                       <span>{l.category || inferCategory(l)}{l.description ? ` · ${l.description.slice(0, 80)}${l.description.length > 80 ? '…' : ''}` : ''}</span>
                     </button>
                   ))}
-                </div>
-              </div>
+                </div>              </div>
             )}
           </>
         )}
@@ -1280,6 +1343,10 @@ export default function PublicPage() {
           showMyLocation={false}
           defaultMapType="satellite"
         />
+        <div className="current-building-badge" role="status" aria-live="polite">
+          <strong>{buildingStatus.current}</strong>
+          {rawGps && <span>GPS ±{Number.isFinite(rawGps.accuracy) ? `${Math.round(rawGps.accuracy)} m` : 'unknown'}</span>}
+        </div>
         {firstTip && (
           <div className="first-tip-card">
             <div>
