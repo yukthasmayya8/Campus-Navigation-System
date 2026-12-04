@@ -181,3 +181,33 @@ ALTER TABLE routes ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ NULL;
 ALTER TABLE routes ADD COLUMN IF NOT EXISTS trashed_by_location_id BIGINT NULL REFERENCES locations(location_id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS locations_deleted_at_idx ON locations (deleted_at) WHERE deleted_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS routes_deleted_at_idx ON routes (deleted_at) WHERE deleted_at IS NOT NULL;
+
+
+-- User-reported location/GPS issues (offline-capable client queue; server is source of truth once synced).
+CREATE TABLE IF NOT EXISTS location_issue_reports (
+  report_id        BIGSERIAL PRIMARY KEY,
+  client_report_id TEXT NOT NULL UNIQUE,
+  category         TEXT NOT NULL CHECK (length(btrim(category)) BETWEEN 1 AND 80),
+  description      TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 4000),
+  latitude         DOUBLE PRECISION NULL CHECK (latitude IS NULL OR (latitude BETWEEN -90 AND 90)),
+  longitude        DOUBLE PRECISION NULL CHECK (longitude IS NULL OR (longitude BETWEEN -180 AND 180)),
+  accuracy_m       DOUBLE PRECISION NULL CHECK (accuracy_m IS NULL OR accuracy_m >= 0),
+  observed_at      TIMESTAMPTZ NULL,
+  nearest_building_id BIGINT NULL REFERENCES locations(location_id) ON DELETE SET NULL,
+  nearest_building_name TEXT NULL,
+  nearest_distance_m DOUBLE PRECISION NULL CHECK (nearest_distance_m IS NULL OR nearest_distance_m >= 0),
+  nearby_buildings JSONB NULL,
+  selected_source_id BIGINT NULL REFERENCES locations(location_id) ON DELETE SET NULL,
+  selected_source_name TEXT NULL,
+  selected_destination_id BIGINT NULL REFERENCES locations(location_id) ON DELETE SET NULL,
+  selected_destination_name TEXT NULL,
+  source_mode      TEXT NULL,
+  map_context      JSONB NULL,
+  status           TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','reviewing','resolved','dismissed','duplicate')),
+  admin_note       TEXT NULL CHECK (admin_note IS NULL OR length(admin_note) <= 4000),
+  reviewed_by      BIGINT NULL REFERENCES users(user_id),
+  reviewed_at      TIMESTAMPTZ NULL,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS location_issue_reports_status_idx ON location_issue_reports (status, created_at DESC);

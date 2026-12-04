@@ -1,7 +1,7 @@
 const config = require('../config');
 const { query, withTransaction } = require('../db');
 const { badRequest, notFound, conflict, versionConflict } = require('../utils/errors');
-const { reverseRoute, compareRoutes, diffSnapshots } = require('../utils/geo');
+const { reverseRoute, compareRoutes, diffSnapshots, haversine } = require('../utils/geo');
 const { buildWalkingGraph, dijkstra } = require('../services/walkingGraph');
 const { writeAudit, writeRouteVersion } = require('./audit');
 

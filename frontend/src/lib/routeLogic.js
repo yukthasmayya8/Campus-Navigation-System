@@ -15,7 +15,7 @@ const sameId = (a, b) => String(a) === String(b);
 // Build a walking graph from published routes (client-side shard for offline cache).
 // The backend does the real graph building; this is a fallback for when the
 // offline cache is the only source of route data.
-function buildGraphFromRoutes(routes) {
+export function buildGraphFromRoutes(routes) {
   const NODE_MERGE_M = 6; // meters: points within this distance become one node
 
   const rad = (d) => (d * Math.PI) / 180;
@@ -112,28 +112,26 @@ export function dijkstra(graph, sourceId, destId) {
  * Extract path geometry from a Dijkstra result.
  * Converts edge references into a flat latitude/longitude coordinate array.
  */
-function pathGeometryFromResult(graph, result) {
+export function pathGeometryFromResult(graph, result) {
   if (!graph || !result || !Array.isArray(result.edges)) return [];
   const { nodes } = graph;
+  const norm = (pt) => {
+    if (!pt) return null;
+    if (Array.isArray(pt)) return { latitude: pt[0], longitude: pt[1] };
+    if (Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude)) return { latitude: pt.latitude, longitude: pt.longitude };
+    if (Number.isFinite(pt.lat) && Number.isFinite(pt.lng)) return { latitude: pt.lat, longitude: pt.lng };
+    return null;
+  };
   const pts = [];
   for (const e of result.edges) {
     const a = nodes[e.from], b = nodes[e.to];
-    if (!a || !b) continue;
-    // Add all geometry points from the edge, deduplicating the shared endpoint
-    if (pts.length === 0) pts.push({ latitude: a.lat, longitude: a.lng });
-    for (const pt of e.geometry) {
-      if (!pts.length || pts[pts.length - 1].latitude !== pt.latitude || pts[pts.length - 1].longitude !== pt.longitude) {
-        pts.push(pt);
-      }
+    const geom = Array.isArray(e.geometry) && e.geometry.length ? e.geometry.map(norm).filter(Boolean) : [norm(a), norm(b)].filter(Boolean);
+    for (const pt of geom) {
+      const last = pts[pts.length - 1];
+      if (!last || last.latitude !== pt.latitude || last.longitude !== pt.longitude) pts.push(pt);
     }
   }
-  // dedupe consecutive duplicates
-  const out = [];
-  for (const p of pts) {
-    const last = out[out.length - 1];
-    if (!last || last.latitude !== p.latitude || last.longitude !== p.longitude) out.push(p);
-  }
-  return out;
+  return pts;
 }
 
 /**

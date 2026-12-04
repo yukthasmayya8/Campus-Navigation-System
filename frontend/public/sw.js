@@ -1,12 +1,12 @@
 /* Service worker (needs HTTPS or localhost). App data lives in IndexedDB (src/lib/offline.js);
    this file caches the app shell, built assets, and map tiles the user has actually viewed.
    It never bulk-downloads tiles (the public OpenStreetMap tile servers forbid that). */
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL = `campus-shell-${VERSION}`;
 const ASSETS = `campus-assets-${VERSION}`;
 const TILES = `campus-tiles-${VERSION}`;
 const MAX_TILES = 400;
-const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
+const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/campus-drone.jpg'];
 const NAV_TIMEOUT_MS = 5000;
 
 self.addEventListener('install', (e) => {
@@ -69,7 +69,11 @@ self.addEventListener('fetch', (e) => {
   if (url.origin === self.location.origin && (url.pathname.startsWith('/api') || url.pathname.startsWith('/uploads'))) return;
 
   // Map tiles: cache-first, only tiles the user has actually viewed.
-  if (url.hostname.endsWith('tile.openstreetmap.org') || url.hostname.endsWith('basemaps.cartocdn.com')) {
+  if (
+    url.hostname.endsWith('tile.openstreetmap.org') ||
+    url.hostname.endsWith('basemaps.cartocdn.com') ||
+    url.hostname.endsWith('arcgisonline.com')
+  ) {
     e.respondWith((async () => {
       const c = await caches.open(TILES);
       const hit = await c.match(req);

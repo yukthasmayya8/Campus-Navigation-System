@@ -45,4 +45,31 @@ router.post('/location-suggestions', asyncHandler(async (req, res) => {
   res.status(201).json(await suggestions.create(S.locationSuggestionCreate.parse(req.body)));
 }));
 
+// User-submitted location/GPS issue report (idempotent by clientReportId for offline sync).
+router.post('/location-issues', asyncHandler(async (req, res) => {
+  const body = z.object({
+    clientReportId: z.string().trim().min(8).max(120),
+    category: z.string().trim().min(1).max(80),
+    description: z.string().trim().max(4000).optional().default(''),
+    latitude: z.number().finite().min(-90).max(90).nullable().optional(),
+    longitude: z.number().finite().min(-180).max(180).nullable().optional(),
+    accuracyM: z.number().finite().min(0).max(100000).nullable().optional(),
+    observedAt: z.string().datetime().nullable().optional(),
+    nearestBuildingId: id.nullable().optional(),
+    nearestBuildingName: z.string().trim().max(150).nullable().optional(),
+    nearestDistanceM: z.number().finite().min(0).max(100000).nullable().optional(),
+    nearbyBuildings: z.array(z.object({
+      locationId: id.optional(), name: z.string().max(150), distanceMeters: z.number().finite().min(0).max(100000).nullable().optional(),
+    })).max(20).optional(),
+    selectedSourceId: id.nullable().optional(),
+    selectedSourceName: z.string().trim().max(150).nullable().optional(),
+    selectedDestinationId: id.nullable().optional(),
+    selectedDestinationName: z.string().trim().max(150).nullable().optional(),
+    sourceMode: z.string().trim().max(30).nullable().optional(),
+    mapContext: z.record(z.any()).nullable().optional(),
+  }).parse(req.body);
+  const result = await require('../services/locationIssues').create(body);
+  res.status(result.duplicate ? 200 : 201).json(result);
+}));
+
 module.exports = router;
