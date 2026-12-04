@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import MapView from '../components/MapView.jsx';
 import { LocationPicker } from '../components/MapView.jsx';
 import GpsDiagnosticsPanel from '../components/GpsDiagnosticsPanel.jsx';
 import SearchBox from '../components/SearchBox.jsx';
 import LocationDetails from '../components/LocationDetails.jsx';
-import { getLocations, searchLocations, getRoutes, submitLocationSuggestion, syncOfflineData, offlineStatus, api, me } from '../api.js';
+import { getLocations, searchLocations, getRoutes, submitLocationSuggestion, submitLocationIssue, syncOfflineData, offlineStatus, api, me } from '../api.js';
+import { readCache } from '../lib/offline.js';
+import { queueIssue, listPendingIssues, markIssueSynced, makeClientReportId } from '../lib/issueQueue.js';
 import { PathTracker } from '../lib/tracker.js';
 import { formatDistance, formatWalkTime, splitAtTimeGaps, haversine, GAP_AFTER_MS } from '../lib/geo.js';
 import { findRecordedRouteFromPosition } from '../lib/recordedRoutes.js';
@@ -64,6 +66,17 @@ export default function PublicPage() {
   const [category, setCategory] = useState('All');
   const [startSel, setStartSel] = useState(null);
   const [destSel, setDestSel] = useState(null);
+  const [sourceMode, setSourceMode] = useState('auto'); // 'auto' (nearest building) | 'manual'
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [issueBusy, setIssueBusy] = useState(false);
+  const [issueMsg, setIssueMsg] = useState('');
+  const [issueErr, setIssueErr] = useState('');
+  const [issueForm, setIssueForm] = useState({ category: 'Incorrect nearest-building selection', description: '' });
+  const [confirmNav, setConfirmNav] = useState(false);
+  const [plannerMode, setPlannerMode] = useState('full'); // 'quick' (Plan a walk) | 'full' (Start navigation)
+  const [mapType, setMapType] = useState(() => {
+    try { return sessionStorage.getItem('campus-map-type') || 'satellite'; } catch { return 'satellite'; }
+  });
   const [routes, setRoutes] = useState(null);
   const [routeMsg, setRouteMsg] = useState('');
   const [routeSort, setRouteSort] = useState('recommended');
@@ -227,7 +240,7 @@ export default function PublicPage() {
     }).catch(async (e) => {
       // Fallback: use cached/offline snapshot locations if the API is unreachable.
       try {
-        const snap = await api('/offline/snapshot');
+        const snap = await readCache();
         if (snap?.locations?.length) {
           setLocations(snap.locations);
           setLoadError('');
@@ -245,14 +258,17 @@ export default function PublicPage() {
     refreshCache();
     if (navigator.onLine) sync();
     // Load whole published recordings so alternatives never synthesise geometry.
+    // Works offline by falling back to the IndexedDB cache.
     (async () => {
       try {
-        const snap = await api('/offline/snapshot');
-        setAllRoutes(snap.routes || []);
-        if (Array.isArray(snap.locations) && snap.locations.length) {
+        let snap = null;
+        try { snap = await api('/offline/snapshot'); } catch { snap = await readCache().catch(() => null); }
+        if (!snap) snap = await readCache().catch(() => null);
+        if (snap?.routes) setAllRoutes(snap.routes || []);
+        if (Array.isArray(snap?.locations) && snap.locations.length) {
           setLocations((cur) => (cur && cur.length ? cur : snap.locations));
         }
-      } catch { /* offline or unavailable; keep empty graph */ }
+      } catch { /* offline or unavailable; keep cached graph */ }
     })();
     const onOnline = () => { setOnline(true); loadLocations(); sync(); };
     const onOffline = () => setOnline(false);
@@ -265,6 +281,32 @@ export default function PublicPage() {
       wake.release();
     };
   }, [loadLocations]);
+
+  // Best-effort auto source detection: only when geolocation permission is already granted
+  // (no surprise prompt). When a reliable fix arrives, auto mode selects the nearest building.
+  useEffect(() => {
+    if (!locations.length) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        if (navigator.permissions?.query) {
+          const p = await navigator.permissions.query({ name: 'geolocation' });
+          if (p.state !== 'granted' || cancelled) return;
+        } else {
+          return;
+        }
+        const { fix, warning } = await captureBestPosition();
+        if (cancelled) return;
+        setRawGps(fix);
+        posRef.current = fix;
+        const building = observeBuilding(fix);
+        const confidence = gpsConfidence(fix);
+        setGpsState(classifyGpsState(building, confidence, 'unknown'));
+        if (warning) setGpsNote(warning);
+      } catch { /* silent: manual "Use my current location" remains available */ }
+    })();
+    return () => { cancelled = true; };
+  }, [locations.length]);
 
   // Keep the same recorded route across tab suspension / screen lock, but never
   // auto-reroute or switch routes. A long backgrounding only produces a notice.
@@ -596,7 +638,70 @@ export default function PublicPage() {
   function resetPlanning() {
     reqSeq.current++;
     stopNav();
-    setRoutes(null); setSelected(null); setRouteSourceLabel(''); setRouteMsg(''); setNotice(''); setBusy(false);
+    setRoutes(null); setSelected(null); setRouteSourceLabel(''); setRouteMsg(''); setNotice(''); setBusy(false); setConfirmNav(false);
+  }
+
+  async function syncPendingIssues() {
+    try {
+      const pending = await listPendingIssues();
+      for (const item of pending) {
+        try {
+          await submitLocationIssue(item);
+          await markIssueSynced(item.clientReportId);
+        } catch {
+          // keep pending; will retry on next online/app foreground
+        }
+      }
+    } catch { /* IndexedDB unavailable */ }
+  }
+
+  useEffect(() => {
+    syncPendingIssues();
+    const onOnline = () => { syncPendingIssues(); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
+
+  async function submitIssueReport() {
+    setIssueBusy(true); setIssueErr(''); setIssueMsg('');
+    const fix = rawGps || posRef.current || null;
+    const nearest = nearestBuildings[0] || null;
+    const report = {
+      clientReportId: makeClientReportId(),
+      category: issueForm.category,
+      description: issueForm.description || '',
+      latitude: fix?.latitude ?? null,
+      longitude: fix?.longitude ?? null,
+      accuracyM: fix?.accuracy ?? null,
+      observedAt: fix?.capturedAt || new Date().toISOString(),
+      nearestBuildingId: nearest?.locationId ?? null,
+      nearestBuildingName: nearest?.name ?? null,
+      nearestDistanceM: nearest?.distanceMeters ?? null,
+      nearbyBuildings: nearestBuildings.slice(0, 5).map((b) => ({ locationId: b.locationId, name: b.name, distanceMeters: Math.round(b.distanceMeters) })),
+      selectedSourceId: startSel?.id ?? null,
+      selectedSourceName: startSel?.label ?? null,
+      selectedDestinationId: destSel?.id ?? null,
+      selectedDestinationName: destSel?.label ?? null,
+      sourceMode,
+      mapContext: { gpsState, mapType: 'current', navigating, selectedRouteId: selected?.routeId ?? null },
+    };
+    try {
+      if (navigator.onLine) {
+        await submitLocationIssue(report);
+        setIssueMsg('Issue report submitted. Thank you ? an administrator can review it.');
+      } else {
+        await queueIssue(report);
+        setIssueMsg('You are offline. The report was saved on this device and will be submitted automatically when you are back online.');
+      }
+      setIssueForm((f) => ({ ...f, description: '' }));
+    } catch (e) {
+      try {
+        await queueIssue(report);
+        setIssueMsg('Could not reach the server. The report was saved on this device and will retry when online.');
+      } catch (qErr) {
+        setIssueErr(e?.message || 'Could not submit or save the report.');
+      }
+    } finally { setIssueBusy(false); }
   }
 
   async function useMyLocation() {
@@ -612,18 +717,26 @@ export default function PublicPage() {
       setSheet('half');
       setGpsNote(warning || '');
       // "Use my current location": choose the nearest building as the start.
-      // This is advisory only — clearly marked approximate, and always overridable;
-      // we never claim the user is inside the building.
+      // "Use my current location": choose nearest building only when GPS is reliable and near campus.
       const nearest = (locationsRef.current || [])
         .filter((l) => Number.isFinite(l.latitude) && Number.isFinite(l.longitude))
         .sort((a, b) => haversine(fix, a) - haversine(fix, b))[0];
       resetPlanning();
-      if (nearest) {
+      const accuracy = Number(fix?.accuracy);
+      const tooInaccurate = !Number.isFinite(accuracy) || accuracy > 100;
+      const dist = nearest ? Math.round(haversine(fix, nearest)) : null;
+      const tooFar = Number.isFinite(dist) && dist > 1500;
+      if (nearest && !tooInaccurate && !tooFar) {
+        setSourceMode('auto');
         setStartSel(itemFor(nearest));
-        const dist = Math.round(haversine(fix, nearest));
-        setNotice(`Detected your location. Start set to the nearest building: ${nearest.name} (approximate, ~${dist} m${building?.status === 'between' ? ', between buildings' : ''}). Change it manually if this is wrong.`);
+        setNotice(`Location detected. Start set to nearest building: ${nearest.name} (about ${formatDistance(dist)} away). You can change it.`);
       } else {
-        setNotice('GPS fix captured. Choose a starting building manually.');
+        setStartSel(null);
+        if (tooFar) {
+          setNotice(`Your current GPS location appears far from campus (about ${formatDistance(dist)} from the nearest building). Please select your starting building manually.`);
+        } else {
+          setNotice('GPS location is not accurate enough to pick a building automatically. Please select your starting building manually.');
+        }
       }
     } catch (e) {
       const msg = e?.message || 'Could not get your location. Pick a starting building manually.';
@@ -774,6 +887,28 @@ export default function PublicPage() {
   const stairsFilteredCount = sortedRoutes.length - visibleRoutes.length;
   const categories = ['All', ...Array.from(new Set(locations.map((l) => l.category || inferCategory(l)))).sort()];
   const visible = locations.filter((l) => category === 'All' || (l.category || inferCategory(l)) === category);
+
+  const nearestBuildings = useMemo(() => {
+    if (!rawGps || !Number.isFinite(rawGps.latitude) || !Number.isFinite(rawGps.longitude)) return [];
+    return (locations || [])
+      .filter((l) => Number.isFinite(l.latitude) && Number.isFinite(l.longitude))
+      .map((l) => ({ ...l, distanceMeters: haversine(rawGps, l) }))
+      .sort((a, b) => a.distanceMeters - b.distanceMeters)
+      .slice(0, 5);
+  }, [locations, rawGps]);
+
+  // Auto mode: keep source set to nearest verified building when a reliable fix is available.
+  useEffect(() => {
+    if (sourceMode !== 'auto' || navigating) return;
+    const nearest = nearestBuildings[0];
+    if (!nearest) return;
+    const confidence = gpsConfidence(rawGps);
+    const accuracy = Number(rawGps?.accuracy);
+    const tooInaccurate = confidence === 'unavailable' || confidence === 'stale' || confidence === 'low' || (Number.isFinite(accuracy) && accuracy > 100);
+    const tooFar = Number.isFinite(nearest.distanceMeters) && nearest.distanceMeters > 1500;
+    if (tooInaccurate || tooFar) return; // don't auto-select from unreliable/off-campus GPS
+    setStartSel((prev) => (prev && String(prev.id) === String(nearest.locationId) ? prev : itemFor(nearest)));
+  }, [sourceMode, navigating, nearestBuildings, rawGps]);
   const detailsOpen = detailsId != null;
   // These remain separate: the suggestion describes where the device is; only the
   // user's explicit choice (`startSel`) is used as a building-to-building source.
@@ -856,10 +991,15 @@ export default function PublicPage() {
       return (
         <>
           <div className="hero">
+            <div className="hero-photo-wrap">
+              <img className="hero-photo" src="/campus-drone.jpg" alt="Aerial view of SMVITM campus, Bantakal" />
+              <div className="hero-photo-caption">SMVITM campus · aerial view</div>
+            </div>
             <h2>Find your way around SMVITM</h2>
             <p>Search any campus building, compare verified walking routes and follow live GPS — no login needed.</p>
             <div className="hero-actions">
-              <button type="button" className="hero-main" onClick={() => { setLanded(true); setSheet('half'); }}>Plan a walk</button>
+              <button type="button" className="hero-main" onClick={() => { setPlannerMode('full'); setLanded(true); setSheet('half'); }}>Start navigation</button>
+              <button type="button" onClick={() => { setPlannerMode('quick'); setLanded(true); setSheet('half'); setConfirmNav(false); }}>Plan a walk</button>
               <button type="button" onClick={() => nav('/buildings')}>Browse buildings</button>
             </div>
             <small>Outdoor building-to-building routes recorded by campus administrators.</small>
@@ -869,9 +1009,29 @@ export default function PublicPage() {
             <SearchBox
               id="landing-search"
               value={destSel}
-              onSelect={(item) => {
+              onSelect={async (item) => {
+                if (!item) return;
+                resetPlanning();
+                setDestSel(item);
                 setLanded(true);
-                if (item) { resetPlanning(); setDestSel(item); setSheet('half'); }
+                setSheet('half');
+                setConfirmNav(true);
+                setPlannerMode('quick');
+                setSourceMode('auto');
+                try {
+                  if (!rawGps && navigator.permissions?.query) {
+                    const p = await navigator.permissions.query({ name: 'geolocation' });
+                    if (p.state === 'granted') {
+                      const { fix, warning } = await captureBestPosition();
+                      setRawGps(fix);
+                      posRef.current = fix;
+                      const building = observeBuilding(fix);
+                      const confidence = gpsConfidence(fix);
+                      setGpsState(classifyGpsState(building, confidence, 'unknown'));
+                      if (warning) setGpsNote(warning);
+                    }
+                  }
+                } catch { /* user can still choose start manually */ }
               }}
               fetchItems={fetchSuggestions}
               placeholder="Search a building or facility…"
@@ -901,78 +1061,224 @@ export default function PublicPage() {
           )}
         </div>
 
-        {!selected && !navigating && (
+        {confirmNav && destSel && !selected && !navigating && plannerMode === 'full' && (
+          <div className="panel-card stack sm" style={{ marginBottom: 12, padding: 14, border: '1px solid #cfe0f5', borderRadius: 14, background: '#f7fbff' }}>
+            <div className="section-title" style={{ margin: 0 }}>Confirm route</div>
+            <div style={{ fontSize: 14 }}><strong>Destination:</strong> {destSel.label}</div>
+            <div style={{ fontSize: 14 }}><strong>Start:</strong> {startSel?.label || (locatingMe ? 'Detecting your current location...' : 'Choose a starting point')}</div>
+            <div className="muted" style={{ fontSize: 12 }}>Current detected location is used as start when available. You can change start or destination below before continuing.</div>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="primary" style={{ width: 'auto' }} disabled={!startSel || !destSel || busy} onClick={() => { setConfirmNav(false); findRoutes(); }}>{busy ? 'Finding routes...' : 'Confirm & find routes'}</button>
+              <button type="button" style={{ width: 'auto' }} disabled={locatingMe} onClick={useMyLocation}>{locatingMe ? 'Detecting...' : 'Use current location'}</button>
+              <button type="button" style={{ width: 'auto' }} onClick={() => setConfirmNav(false)}>Change locations</button>
+            </div>
+          </div>
+        )}
+
+        {issueOpen && (
+          <div className="panel-card stack sm" style={{ marginBottom: 12, padding: 14, border: '1px solid #f0d6d6', borderRadius: 14, background: '#fffafb' }}>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:8 }}>
+              <div className="section-title" style={{ margin: 0 }}>Report navigation issue</div>
+              <button type="button" className="link" onClick={() => setIssueOpen(false)}>Close</button>
+            </div>
+            <div className="muted" style={{ fontSize: 12 }}>Captures GPS, nearest-building result, selected source/destination, and map context. Submitted only when you confirm. Admins/superadmins are notified.</div>
+            <label>Issue category
+              <select value={issueForm.category} onChange={(e) => setIssueForm((f) => ({ ...f, category: e.target.value }))}>
+                <option>Incorrect nearest-building selection</option>
+                <option>Incorrect distance</option>
+                <option>GPS ambiguity</option>
+                <option>Unstable building selection</option>
+                <option>Incorrect building coordinates</option>
+                <option>Missing reference point</option>
+                <option>Incorrect graph connection</option>
+                <option>Other</option>
+              </select>
+            </label>
+            <label>Explanation (optional)
+              <textarea rows={3} maxLength={4000} value={issueForm.description} onChange={(e) => setIssueForm((f) => ({ ...f, description: e.target.value }))} placeholder="Describe what seems wrong..." />
+            </label>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="primary" style={{ width: 'auto' }} disabled={issueBusy} onClick={submitIssueReport}>{issueBusy ? 'Submitting?' : 'Submit issue report'}</button>
+              <button type="button" style={{ width: 'auto' }} onClick={() => {
+                const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+                if (!SR) { setIssueErr('Voice dictation is not supported in this browser.'); return; }
+                try {
+                  const rec = new SR(); rec.lang = 'en-IN'; rec.interimResults = false; rec.maxAlternatives = 1;
+                  rec.onresult = (ev) => { const text = ev?.results?.[0]?.[0]?.transcript || ''; if (text) setIssueForm((f) => ({ ...f, description: (f.description ? f.description + ' ' : '') + text })); };
+                  rec.onerror = () => setIssueErr('Voice dictation failed. You can type the explanation instead.');
+                  rec.start();
+                  setIssueMsg('Listening for dictation...');
+                } catch { setIssueErr('Voice dictation could not start.'); }
+              }}>Dictate</button>
+            </div>
+            {issueErr && <div className="alert error">{issueErr}</div>}
+            {issueMsg && <div className="alert info">{issueMsg}</div>}
+            <div className="muted" style={{ fontSize: 11 }}>
+              {rawGps ? `GPS: ${Number(rawGps.latitude).toFixed(6)}, ${Number(rawGps.longitude).toFixed(6)} (?${Math.round(rawGps.accuracy || 0)} m)` : 'GPS: not available'}{nearestBuildings[0] ? ` ? Nearest: ${nearestBuildings[0].name} (${formatDistance(nearestBuildings[0].distanceMeters)})` : ''}
+            </div>
+          </div>
+        )}
+
+        {!selected && !navigating && plannerMode === 'quick' && (
           <>
-            <div>
-              <label htmlFor="start-search">Starting building</label>
+            <div className="panel-card stack sm" style={{ marginBottom: 12, padding: 16, border: '1px solid #dbe5f2', borderRadius: 14, background: '#fbfdff' }}>
+              <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:8 }}>
+                <div>
+                  <div className="section-title" style={{ margin: 0 }}>Plan a walk</div>
+                  <div className="muted" style={{ fontSize: 12 }}>Choose destination. Start is auto-detected (you can change it).</div>
+                </div>
+                <button type="button" className="link" onClick={() => setPlannerMode('full')}>Full navigation</button>
+              </div>
+
+              <label htmlFor="dest-quick" style={{ fontWeight: 600 }}>Where do you want to go?</label>
+              <SearchBox
+                id="dest-quick"
+                value={destSel}
+                onSelect={async (item) => {
+                  if (!item) return;
+                  resetPlanning();
+                  setDestSel(item);
+                  setConfirmNav(true);
+                  setSourceMode('auto');
+                  try {
+                    if (!rawGps && navigator.permissions?.query) {
+                      const p = await navigator.permissions.query({ name: 'geolocation' });
+                      if (p.state === 'granted') {
+                        const { fix, warning } = await captureBestPosition();
+                        setRawGps(fix); posRef.current = fix;
+                        const building = observeBuilding(fix);
+                        const confidence = gpsConfidence(fix);
+                        setGpsState(classifyGpsState(building, confidence, 'unknown'));
+                        if (warning) setGpsNote(warning);
+                      }
+                    }
+                  } catch { /* manual fallback */ }
+                }}
+                fetchItems={fetchSuggestions}
+                placeholder="Search destination or use voice?"
+              />
+
+              <label style={{ fontWeight: 600, marginTop: 4 }}>Start (auto-detected)</label>
+              <select
+                className="building-select"
+                aria-label="Choose starting building"
+                value={startSel?.id != null ? String(startSel.id) : ''}
+                onChange={(e) => { resetPlanning(); setSourceMode('manual'); const loc = locations.find((l) => String(l.locationId) === e.target.value); setStartSel(loc ? itemFor(loc) : null); }}
+              >
+                <option value="">{locatingMe ? 'Detecting current location?' : 'Select starting building?'}</option>
+                {[...locations].sort((a, b) => String(a.name).localeCompare(String(b.name))).map((l) => <option key={l.locationId} value={String(l.locationId)}>{l.name}</option>)}
+              </select>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="secondary" style={{ width: 'auto' }} disabled={locatingMe} onClick={useMyLocation}>{locatingMe ? 'Detecting?' : 'Use current location'}</button>
+                <button type="button" className="primary" style={{ width: 'auto' }} disabled={!startSel || !destSel || busy} onClick={() => { setConfirmNav(false); findRoutes(); }}>{busy ? 'Finding routes?' : 'Show routes'}</button>
+              </div>
+              <div className="muted" style={{ fontSize: 12 }}>
+                {startSel ? `Start: ${startSel.label}` : 'Start will be auto-detected from GPS when available.'} {destSel ? ` ? Destination: ${destSel.label}` : ''}
+              </div>
+            </div>
+          </>
+        )}
+
+        {!selected && !navigating && plannerMode === 'full' && (
+          <>
+            <div className="panel-card stack sm" style={{ marginBottom: 12, padding: 14, border: '1px solid #dbe5f2', borderRadius: 14, background: '#fbfdff' }}>
+              <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:8 }}>
+                <div className="section-title" style={{ margin: 0 }}>Source</div>
+                {sourceMode === 'auto' ? <span className="chip blue">Auto: nearest</span> : <span className="chip">Manual</span>}
+              </div>
+              <label htmlFor="start-search" style={{ fontWeight: 600 }}>Starting building</label>
               <select
                 id="start-select"
-                className="building-select"
+                className="building-select" style={{ marginBottom: 6 }}
                 aria-label="Choose starting building from list"
                 value={startSel?.id != null ? String(startSel.id) : ''}
-                onChange={(e) => { resetPlanning(); const loc = locations.find((l) => String(l.locationId) === e.target.value); setStartSel(loc ? itemFor(loc) : null); if (loc) setSheet('half'); }}
+                onChange={(e) => { resetPlanning(); setSourceMode('manual'); const loc = locations.find((l) => String(l.locationId) === e.target.value); setStartSel(loc ? itemFor(loc) : null); if (loc) setSheet('half'); }}
               >
-                <option value="">Select a starting building…</option>
+                <option value="">Select a starting building?</option>
                 {[...locations].sort((a, b) => String(a.name).localeCompare(String(b.name))).map((l) => <option key={l.locationId} value={String(l.locationId)}>{l.name}</option>)}
               </select>
               <SearchBox
                 id="start-search"
                 value={startSel}
-                onSelect={(item) => { resetPlanning(); setStartSel(item); if (item) setSheet('half'); }}
+                onSelect={(item) => { resetPlanning(); setSourceMode('manual'); setStartSel(item); if (item) setSheet('half'); }}
                 fetchItems={fetchSuggestions}
-                placeholder="Search starting point…"
+                placeholder="Search starting point?"
               />
-              <button
-                type="button"
-                className="secondary block"
-                style={{ marginTop: 8, fontSize: 13 }}
-                onClick={useMyLocation}
-                disabled={locatingMe}
-              >
-                {locatingMe ? 'Detecting location…' : '📍 Use my current location'}
-              </button>
+              <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="secondary"
+                  style={{ flex: 1, fontSize: 13 }}
+                  onClick={useMyLocation}
+                  disabled={locatingMe}
+                >
+                  {locatingMe ? 'Detecting location...' : 'Use my current location'}
+                </button>
+                {sourceMode === 'manual' && (
+                  <button
+                    type="button"
+                    style={{ fontSize: 13 }}
+                    onClick={() => { setSourceMode('auto'); setNotice('Automatic nearest-building detection restored.'); }}
+                  >
+                    Use automatic
+                  </button>
+                )}
+              </div>
               <p className="muted" style={{ marginTop: 6, fontSize: 12 }}>
-                GPS inaccurate? Choose your starting building manually — it always works.
+                {sourceMode === 'auto'
+                  ? 'Start is auto-detected from GPS when reliable. You can change it anytime.'
+                  : 'Manual start selected. It will not be overwritten automatically.'}
               </p>
-              {currentBuilding && (
-                <div className="loc-card" style={{ marginTop: 8 }}>
-                  <div className="loc-card-body">
-                    <div className="loc-card-name" style={{ fontSize: 13 }}>{buildingStatus.current}</div>
-                    {buildingStatus.reference && <div className="loc-card-desc">{buildingStatus.reference}</div>}
-                    <div className="loc-card-desc">{buildingStatus.detail}</div>
-                    {rawGps && <div className="loc-card-desc mono" style={{ fontSize: 11 }}>{formatFixLine(rawGps)}</div>}
-                    {(() => {
-                      // Nearest building's stored reference coordinate (not a claim of being inside it).
-                      const cands = [...(currentBuilding?.candidates || [])].sort((a, b) => a.distance - b.distance);
-                      const near = cands[0]?.location;
-                      return near && Number.isFinite(near.latitude) && Number.isFinite(near.longitude)
-                        ? <div className="loc-card-desc mono" style={{ fontSize: 11 }}>Nearest reference point ({cands[0].name ?? cands[0].location.name}): {Number(near.latitude).toFixed(6)}, {Number(near.longitude).toFixed(6)}</div>
-                        : null;
-                    })()}
-                    {suggestedBuilding && String(startSel?.id) !== String(suggestedBuilding.locationId) && (
-                      <button
-                        type="button"
-                        className="secondary"
-                        style={{ marginTop: 8, width: '100%', fontSize: 12 }}
-                        onClick={() => {
-                          resetPlanning();
-                          setStartSel(itemFor(suggestedBuilding));
-                          setNotice(`Start set to ${suggestedBuilding.name}${suggestionIsApproximate ? ' (approximate suggestion)' : ''}. Change it manually if this is wrong.`);
-                        }}
-                      >
-                        Use {suggestedBuilding.name} as start{suggestionIsApproximate ? ' (approximate)' : ''}
-                      </button>
-                    )}
+              {rawGps && nearestBuildings.length > 0 && (() => {
+                const confidence = gpsConfidence(rawGps);
+                const accuracy = Number(rawGps?.accuracy);
+                const unreliable = confidence === 'unavailable' || confidence === 'stale' || confidence === 'low' || (Number.isFinite(accuracy) && accuracy > 100);
+                const farFromCampus = Number.isFinite(nearestBuildings[0].distanceMeters) && nearestBuildings[0].distanceMeters > 1500;
+                if (unreliable || farFromCampus) {
+                  return (
+                    <div className="alert warn" style={{ marginTop: 8 }}>
+                      <div style={{ fontWeight: 600 }}>Current location is not reliable enough</div>
+                      <div style={{ fontSize: 12, marginTop: 4 }}>
+                        {farFromCampus
+                          ? `Detected location is far from campus (about ${formatDistance(nearestBuildings[0].distanceMeters)} from the nearest building).`
+                          : `GPS accuracy is low (${Number.isFinite(accuracy) ? `?${Math.round(accuracy)} m` : 'unknown'}).`}
+                        {' '}Please select your starting building manually.
+                      </div>
+                    </div>
+                  );
+                }
+                return (
+                  <div className="loc-card" style={{ marginTop: 8 }}>
+                    <div className="loc-card-body">
+                      <div className="loc-card-name" style={{ fontSize: 13 }}>
+                        Nearest building: {nearestBuildings[0].name} (about {formatDistance(nearestBuildings[0].distanceMeters)} away)
+                      </div>
+                      <div className="loc-card-desc">
+                        {nearestBuildings.slice(1, 4).map((b) => `${b.name} (${formatDistance(b.distanceMeters)})`).join(' ? ')}
+                      </div>
+                      <div className="loc-card-desc mono" style={{ fontSize: 11 }}>
+                        {formatFixLine(rawGps)} ? confidence: {confidence}
+                      </div>
+                      <div className="loc-card-desc" style={{ fontSize: 12 }}>
+                        {sourceMode === 'auto' ? 'Start is set to the nearest verified building.' : 'Manual start selected.'}
+                      </div>
+                    </div>
                   </div>
+                );
+              })()}
+              {!rawGps && (
+                <div className="muted" style={{ marginTop: 8, fontSize: 12 }}>
+                  No GPS fix yet. Use current location or choose a starting building manually.
                 </div>
               )}
             </div>
 
-            <div>
-              <label htmlFor="dest-search">Destination</label>
+            <div className="panel-card stack sm" style={{ marginBottom: 12, padding: 14, border: '1px solid #dbe5f2', borderRadius: 14, background: '#fbfdff' }}>
+              <div className="section-title" style={{ margin: 0 }}>Destination</div>
+              <label htmlFor="dest-search" style={{ fontWeight: 600 }}>Destination building</label>
               <select
                 id="dest-select"
-                className="building-select"
+                className="building-select" style={{ marginBottom: 6 }}
                 aria-label="Choose destination from list"
                 value={destSel?.id != null ? String(destSel.id) : ''}
                 onChange={(e) => { resetPlanning(); const loc = locations.find((l) => String(l.locationId) === e.target.value); setDestSel(loc ? itemFor(loc) : null); if (loc) setSheet('half'); }}
@@ -1062,22 +1368,21 @@ export default function PublicPage() {
             <div className="section-title" style={{ marginBottom: 8 }}>
               {routes.length} verified route{routes.length === 1 ? '' : 's'}
             </div>
-            <div className="sort-row" style={{ flexWrap: 'wrap' }}>
+            <div className="sort-row" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
               {routes.length > 1 && (
                 <>
-                  <button type="button" className={routeSort === 'recommended' ? 'secondary' : ''} onClick={() => setRouteSort('recommended')}>Recommended</button>
-                  <button type="button" className={routeSort === 'shortest' ? 'secondary' : ''} onClick={() => setRouteSort('shortest')}>Shortest distance</button>
+                  <button type="button" className={routeSort === 'recommended' && !avoidStairs ? 'secondary' : ''} onClick={() => { setRouteSort('recommended'); setAvoidStairs(false); }}>Recommended</button>
+                  <button type="button" className={routeSort === 'shortest' && !avoidStairs ? 'secondary' : ''} onClick={() => { setRouteSort('shortest'); setAvoidStairs(false); }}>Shortest</button>
+                  <button type="button" className={avoidStairs ? 'secondary' : ''} onClick={() => setAvoidStairs((v) => !v)}>Avoid stairs</button>
                 </>
               )}
-              <button type="button" onClick={copyShareLink}>🔗 Share link</button>
+              <button type="button" onClick={copyShareLink}>Share link</button>
             </div>
-            <label className="checkline" style={{ marginBottom: 8 }}>
-              <input type="checkbox" checked={avoidStairs} onChange={(e) => setAvoidStairs(e.target.checked)} />
-              <span>Accessibility-first: hide routes recorded with stairs</span>
-            </label>
-            {avoidStairs && stairsFilteredCount > 0 && (
-              <div className="alert info" style={{ marginBottom: 8 }}>
-                {stairsFilteredCount} route{stairsFilteredCount === 1 ? '' : 's'} with stairs hidden. Routes marked “not verified” are still shown.
+            {avoidStairs && (
+              <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                {stairsFilteredCount > 0
+                  ? `${stairsFilteredCount} route${stairsFilteredCount === 1 ? '' : 's'} with recorded stairs hidden. Routes marked ?not verified? are still shown.`
+                  : 'No verified-stairs routes were hidden. Stair/accessibility attributes are shown only when verified.'}
               </div>
             )}
             <p className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
@@ -1341,16 +1646,18 @@ export default function PublicPage() {
           onLocateMe={useMyLocation}
           onSelectLocation={(l) => { setDetailsId(l.locationId); setLanded(true); setSheet('half'); }}
           showMyLocation={false}
-          defaultMapType="satellite"
+          mapType={mapType}
+          onMapTypeChange={(t) => { setMapType(t); try { sessionStorage.setItem('campus-map-type', t); } catch {} }}
+          hideTypeToggle
         />
         <div className="current-building-badge" role="status" aria-live="polite">
           <strong>{buildingStatus.current}</strong>
           {rawGps && <span>GPS ±{Number.isFinite(rawGps.accuracy) ? `${Math.round(rawGps.accuracy)} m` : 'unknown'}</span>}
         </div>
         {firstTip && (
-          <div className="first-tip-card">
+          <div className="first-tip-card" style={{ marginTop: 14, padding: '10px 12px', borderRadius: 12, fontSize: 13, display:'flex', alignItems:'flex-start', justifyContent:'space-between', gap:10 }}>
             <div>
-              <strong>Tip:</strong> Search any building or tap Plan a walk to get started.
+              <strong>Tip:</strong> Search a destination, or use Start navigation for full planning.
               {(() => {
                 const s = locations.find((l) => /library|reading/i.test(`${l.name} ${l.description || ''}`));
                 const d = locations.find((l) => /canteen|food|cafeteria|mess|snack/i.test(`${l.name} ${l.description || ''}`));
@@ -1386,6 +1693,11 @@ export default function PublicPage() {
             <span className="gps-dot" style={{ background: online ? 'var(--success)' : 'var(--warn)' }} />
             {online ? 'Online' : 'Offline (saved data)'}
           </span>
+          <div style={{ display:'flex', gap:6, alignItems:'center' }}>
+            <button type="button" className={`pill-link${mapType==='standard' ? ' active' : ''}`} aria-pressed={mapType==='standard'} onClick={() => { setMapType('standard'); try { sessionStorage.setItem('campus-map-type','standard'); } catch {} }}>Map</button>
+            <button type="button" className={`pill-link${mapType==='satellite' ? ' active' : ''}`} aria-pressed={mapType==='satellite'} onClick={() => { setMapType('satellite'); try { sessionStorage.setItem('campus-map-type','satellite'); } catch {} }}>Satellite</button>
+          </div>
+          <button type="button" className="pill-link" onClick={() => { setLanded(true); setSheet('half'); setIssueOpen(true); setIssueErr(''); setIssueMsg(''); }} aria-label="Report navigation issue" title="Report navigation issue">Report</button>
           <Link to="/admin/login" className="pill-link">Admin</Link>
         </div>
       </header>

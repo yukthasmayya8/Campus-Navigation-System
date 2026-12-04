@@ -4,12 +4,21 @@ import 'leaflet/dist/leaflet.css';
 import { splitAtTimeGaps } from '../lib/geo.js';
 
 export const TILE_URLS = {
-  standard: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  // Keyless OpenStreetMap raster (no API key).
+  standard: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
   satellite: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
 };
+const TILE_MAX_NATIVE_ZOOM = {
+  standard: 19,
+  satellite: 18, // Esri native tiles can be unavailable at deeper zoom in some areas
+};
+const TILE_MAX_ZOOM = {
+  standard: 20,
+  satellite: 20, // allow overzoom (stretched) instead of blocking zoom
+};
 export const TILE_ATTRIBUTIONS = {
-  standard: '© OpenStreetMap contributors',
-  satellite: 'Tiles © Esri — Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community',
+  standard: '(c) OpenStreetMap contributors',
+  satellite: 'Tiles (c) Esri - Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community',
 };
 export const DEFAULT_CENTER = [13.2548, 74.7852]; // SMVITM, Bantakal
 // Approximate georeferenced bounds for the supplied campus drone image.
@@ -73,8 +82,11 @@ export default function MapView({
   followChangeRef.current = onFollowMeChange;
   const locatePending = useRef(false);
   const [ready, setReady] = useState(false);
-  const [mapType, setMapType] = useState(() => mapTypeProp || defaultMapType
-    || (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('campus-map-type')) || 'satellite');
+  const [mapType, setMapType] = useState(() => {
+    const stored = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('campus-map-type') : null;
+    const v = mapTypeProp || defaultMapType || stored || 'satellite';
+    return v === 'drone' ? 'satellite' : v;
+  });
   const fitted = useRef('');
 
   // Sync controlled prop
@@ -94,7 +106,25 @@ export default function MapView({
     layers.current.route = L.layerGroup().addTo(m);
     map.current = m;
     setReady(true);
+
+    const invalidate = () => { try { m.invalidateSize(); } catch { /* ignore */ } };
+    const t1 = setTimeout(invalidate, 60);
+    const t2 = setTimeout(invalidate, 350);
+    window.addEventListener('resize', invalidate);
+    window.addEventListener('orientationchange', invalidate);
+    document.addEventListener('visibilitychange', invalidate);
+    let ro;
+    if (typeof ResizeObserver !== 'undefined' && el.current) {
+      ro = new ResizeObserver(() => invalidate());
+      ro.observe(el.current);
+    }
+
     return () => {
+      clearTimeout(t1); clearTimeout(t2);
+      window.removeEventListener('resize', invalidate);
+      window.removeEventListener('orientationchange', invalidate);
+      document.removeEventListener('visibilitychange', invalidate);
+      try { ro?.disconnect(); } catch { /* ignore */ }
       m.remove();
       if (droneOverlay.current) { try { droneOverlay.current.remove(); } catch { /* ignore */ } droneOverlay.current = null; }
       map.current = null; baseLayer.current = null;
@@ -113,9 +143,11 @@ export default function MapView({
       droneOverlay.current.bringToBack();
       try { map.current.fitBounds(DRONE_BOUNDS, { padding: [20, 20] }); } catch { /* ignore */ }
     } else {
-      baseLayer.current = L.tileLayer(TILE_URLS[mapType], { maxZoom: 20, attribution: TILE_ATTRIBUTIONS[mapType] }).addTo(map.current);
+      baseLayer.current = L.tileLayer(TILE_URLS[mapType] || TILE_URLS.standard, { maxZoom: TILE_MAX_ZOOM[mapType] || 20, maxNativeZoom: TILE_MAX_NATIVE_ZOOM[mapType] || 19, attribution: TILE_ATTRIBUTIONS[mapType], errorTileUrl: '' }).addTo(map.current);
       baseLayer.current.bringToBack();
     }
+    // Fix blank/unclear map after layer switch or layout changes.
+    setTimeout(() => { try { map.current?.invalidateSize(); } catch { /* ignore */ } }, 60);
   }, [mapType, ready]);
 
   const handleMapTypeChange = (t) => {
@@ -130,8 +162,9 @@ export default function MapView({
     const g = layers.current.places;
     g.clearLayers();
 
-    // Drone view is a reference photo; markers and routes are still drawn on top
-    // so the map, list and building data stay in sync.
+    // Drone view is a plain campus-photo reference; no geographic markers/routes.
+    if (mapType === 'drone') return;
+
     locations.forEach((l) => {
       const isStart = l.locationId === startId;
       const isDest = l.locationId === destinationId;
@@ -159,7 +192,9 @@ export default function MapView({
     const g = layers.current.route;
     g.clearLayers();
 
-    // Drone view keeps the same route overlay as satellite/standard.
+    // Drone view shows the plain campus photo; routes/points are omitted there.
+    if (mapType === 'drone') return;
+
     const parts = routeParts(route);
     parts.forEach((part) => {
       if (part.length < 2) return;
@@ -192,6 +227,14 @@ export default function MapView({
   /* Device GPS marker: always the actual fix, never a building coordinate or snapped point. */
   useEffect(() => {
     if (!ready || !map.current) return;
+    // Drone view is a plain campus photo reference: no GPS/navigation overlays.
+    if (mapType === 'drone') {
+      if (userMarker.current) { map.current.removeLayer(userMarker.current); userMarker.current = null; }
+      if (accuracyCircle.current) { map.current.removeLayer(accuracyCircle.current); accuracyCircle.current = null; }
+      if (headingMarker.current) { map.current.removeLayer(headingMarker.current); headingMarker.current = null; }
+      if (projectedMarker.current) { map.current.removeLayer(projectedMarker.current); projectedMarker.current = null; }
+      return;
+    }
     if (!userPosition || !Number.isFinite(userPosition.latitude) || !Number.isFinite(userPosition.longitude)) {
       if (userMarker.current) { map.current.removeLayer(userMarker.current); userMarker.current = null; }
       if (accuracyCircle.current) { map.current.removeLayer(accuracyCircle.current); accuracyCircle.current = null; }
@@ -259,7 +302,7 @@ export default function MapView({
   /* Optional, visually distinct projection on the route (navigation state only). */
   useEffect(() => {
     if (!ready || !map.current) return;
-    if (!projectedPosition || !Number.isFinite(projectedPosition.latitude)) {
+    if (mapType === 'drone' || !projectedPosition || !Number.isFinite(projectedPosition.latitude)) {
       if (projectedMarker.current) { map.current.removeLayer(projectedMarker.current); projectedMarker.current = null; }
       return;
     }
@@ -285,9 +328,8 @@ export default function MapView({
       <div ref={el} style={{ width: '100%', height: '100%' }} />
       {/* Map type selector — placed clearly below the header so it never hides the brand. */}
       <div className="map-type-toggle" style={{ position: 'absolute', top: 72, left: 10, zIndex: 460, display: 'flex', gap: 4, background: 'rgba(255,255,255,0.95)', backdropFilter: 'blur(6px)', borderRadius: 8, padding: 3, boxShadow: '0 2px 6px rgba(0,0,0,0.18)', border: '1px solid rgba(0,0,0,0.08)' }}>
-        <button type="button" onClick={() => handleMapTypeChange('standard')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'standard' ? '#1a73e8' : 'transparent', color: mapType === 'standard' ? '#fff' : '#333', cursor: 'pointer' }}>Map</button>
-        <button type="button" onClick={() => handleMapTypeChange('satellite')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'satellite' ? '#1a73e8' : 'transparent', color: mapType === 'satellite' ? '#fff' : '#333', cursor: 'pointer' }}>Satellite</button>
-        <button type="button" onClick={() => handleMapTypeChange('drone')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'drone' ? '#1a73e8' : 'transparent', color: mapType === 'drone' ? '#fff' : '#333', cursor: 'pointer' }}>Drone</button>
+        <button type="button" onClick={() => handleMapTypeChange('standard')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'standard' ? '#1a73e8' : 'transparent', color: mapType === 'standard' ? '#fff' : '#333', cursor: 'pointer' }} aria-pressed={mapType==='standard'}>Map (Leaflet)</button>
+        <button type="button" aria-pressed={mapType==='satellite'} onClick={() => handleMapTypeChange('satellite')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'satellite' ? '#1a73e8' : 'transparent', color: mapType === 'satellite' ? '#fff' : '#333', cursor: 'pointer' }} >Satellite map</button>
       </div>
       {showMyLocation && (
         <button type="button" className="map-my-location" onClick={recenterOnMe} aria-label="My location" title="My location"
@@ -396,7 +438,7 @@ export function LocationPicker({ value, onChange, others = [], accuracyM = null,
   useEffect(() => {
     if (!ready || !map.current || !baseLayer.current) return;
     map.current.removeLayer(baseLayer.current);
-    baseLayer.current = L.tileLayer(TILE_URLS[mapType], { maxZoom: 20, attribution: TILE_ATTRIBUTIONS[mapType] }).addTo(map.current);
+    baseLayer.current = L.tileLayer(TILE_URLS[mapType] || TILE_URLS.standard, { maxZoom: TILE_MAX_ZOOM[mapType] || 20, maxNativeZoom: TILE_MAX_NATIVE_ZOOM[mapType] || 19, attribution: TILE_ATTRIBUTIONS[mapType], errorTileUrl: '' }).addTo(map.current);
     baseLayer.current.bringToBack();
   }, [mapType, ready]);
 

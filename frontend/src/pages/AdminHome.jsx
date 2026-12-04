@@ -8,6 +8,7 @@ import RouteManager from '../components/admin/RouteManager.jsx';
 import AuditPanel from '../components/admin/AuditPanel.jsx';
 import AccountsPanel from '../components/admin/AccountsPanel.jsx';
 import TrashPanel from '../components/admin/TrashPanel.jsx';
+import LocationIssuesPanel from '../components/admin/LocationIssuesPanel.jsx';
 import { adminLocationsAll, adminRoutesList, errorMessage, logout, me } from '../api.js';
 
 export default function AdminHome() {
@@ -169,6 +170,7 @@ export default function AdminHome() {
         {tab === 'suggestions' && <LocationSuggestionsPanel onChange={refreshStats} />}
         {tab === 'surveys' && <SurveyVerification />}
         {tab === 'routes' && <RouteManager user={user} onChange={refreshStats} />}
+        {tab === 'issues' && <LocationIssuesPanel />}
         {tab === 'trash' && isSuperAdmin && <TrashPanel onChange={refreshStats} />}
         {tab === 'audit' && isSuperAdmin && <AuditPanel />}
         {tab === 'accounts' && isSuperAdmin && <AccountsPanel currentUser={user} />}

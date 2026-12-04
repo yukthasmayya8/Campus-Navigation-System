@@ -158,6 +158,19 @@ router.post('/routes/:id/restore', requireSuperAdmin, asyncHandler(async (req, r
 }));
 
 /* ===== Super Admin only ===== */
+/* ===== Location issues (Admin) ===== */
+router.get('/location-issues', requireAdmin, asyncHandler(async (req, res) => {
+  const q = z.object({ status: z.enum(['open','reviewing','resolved','dismissed','duplicate']).optional() }).parse(req.query);
+  res.json({ items: await require('../services/locationIssues').list(q) });
+}));
+router.patch('/location-issues/:id', requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({
+    status: z.enum(['open','reviewing','resolved','dismissed','duplicate']).optional(),
+    adminNote: z.string().trim().max(4000).nullable().optional(),
+  }).parse(req.body);
+  res.json(await require('../services/locationIssues').update(req.user, id.parse(req.params.id), body));
+}));
+
 router.get('/audit-logs', requireSuperAdmin, asyncHandler(async (req, res) => {
   const q = z.object({
     entityType: z.enum(['location', 'route', 'user']).optional(),

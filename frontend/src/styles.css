@@ -313,6 +313,9 @@ button.block { width: 100%; }
 .hero button.hero-main { background: #fff; color: var(--brand); border: none; font-weight: 600; }
 .hero button.hero-main:hover { background: hsl(214, 100%, 96%); }
 .hero small { display: block; margin-top: 12px; font-size: 11.5px; opacity: 0.85; }
+.hero-photo-wrap { margin: -22px -20px 16px; border-radius: 12px 12px 0 0; overflow: hidden; background: #dbe7f5; }
+.hero-photo { width: 100%; height: min(240px, 34dvh); object-fit: cover; display: block; }
+.hero-photo-caption { padding: 6px 10px; font-size: 11px; color: rgba(255,255,255,0.9); background: rgba(10, 35, 80, 0.45); margin-top: -28px; position: relative; }
 
 /* Search box */
 .search-wrap { position: relative; }

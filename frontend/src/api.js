@@ -92,22 +92,43 @@ export async function getRoutes(from, to) {
     const { readCache } = await offlineHelpers();
     const { alternativesFrom, buildGraphFromRoutes, dijkstra, pathGeometryFromResult } = await import('./lib/routeLogic.js');
     const c = await readCache().catch(() => null);
-    if (!c || !c.routes.length) throw new ApiError(0, 'NETWORK', 'You are offline and no routes are saved on this device yet. Open the app once with internet to enable offline use.');
-    // Try recorded routes first
-    const recorded = alternativesFrom(c.routes, Number(from), Number(to));
-    if (recorded.length > 0) return { items: recorded, offline: true, message: undefined };
-    // Fall back to graph-based routing from the offline cache
+    if (!c || !c.routes?.length) throw new ApiError(0, 'NETWORK', 'You are offline and no routes are saved on this device yet. Open the app once with internet to enable offline use.');
+
+    const fromId = Number(from); const toId = Number(to);
+    const recorded = alternativesFrom(c.routes, fromId, toId);
+    if (recorded.length > 0) return { items: recorded, graphRoute: null, offline: true, message: undefined };
+
+    // Offline graph fallback: map location IDs to nearest graph nodes (no invented connections).
     const graph = buildGraphFromRoutes(c.routes);
-    if (graph && graph.nodes && graph.edges && graph.nodes.length > 0 && graph.edges.length > 0) {
-      const result = dijkstra(graph, Number(from), Number(to));
-      if (result) {
-        const points = pathGeometryFromResult(graph, result);
-        if (points.length >= 2) {
-          return { items: [{ routeId: `graph-${Date.now()}`, routeName: 'Walking network path', points, segments: [points], waypoints: [], distanceMeters: result.distance, reversed: false, directionality: 'bidirectional', sourceLabel: 'Verified walking network' }], offline: true, message: 'Route via walking network (offline).' };
+    const locs = c.locations || [];
+    const fromLoc = locs.find((l) => Number(l.locationId) === fromId);
+    const toLoc = locs.find((l) => Number(l.locationId) === toId);
+    if (graph?.nodes?.length && graph?.edges?.length && fromLoc && toLoc) {
+      const nearestNode = (loc) => {
+        let best = null; let bestD = Infinity;
+        for (const n of graph.nodes) {
+          const dLat = (n.lat - loc.latitude) * Math.PI / 180;
+          const dLng = (n.lng - loc.longitude) * Math.PI / 180;
+          const aa = Math.sin(dLat/2)**2 + Math.cos(loc.latitude*Math.PI/180)*Math.cos(n.lat*Math.PI/180)*Math.sin(dLng/2)**2;
+          const d = 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(aa)));
+          if (d < bestD) { bestD = d; best = n.id; }
+        }
+        return bestD <= 40 ? best : null;
+      };
+      const sourceNode = nearestNode(fromLoc);
+      const destNode = nearestNode(toLoc);
+      if (sourceNode != null && destNode != null && sourceNode !== destNode) {
+        const result = dijkstra(graph, sourceNode, destNode);
+        if (result) {
+          const points = pathGeometryFromResult(graph, result);
+          if (points.length >= 2) {
+            const graphRoute = { distance: result.distance, geometry: points, sourceLocationId: fromId, destinationLocationId: toId, sourceName: fromLoc.name, destName: toLoc.name };
+            return { items: [], graphRoute, offline: true, message: 'Route via verified walking network (offline).' };
+          }
         }
       }
     }
-    throw new ApiError(0, 'NETWORK', 'No verified route is currently available between these locations (offline data).');
+    return { items: [], graphRoute: null, offline: true, message: 'No verified route is currently available between these locations offline.' };
   }
 }
 
@@ -125,6 +146,11 @@ export async function getNearest(lat, lng) {
 }
 
 export const submitLocationSuggestion = (body) => api('/location-suggestions', { method: 'POST', body });
+
+/* ?? Location issue reports (offline-capable) ??????????????????????????????? */
+export const submitLocationIssue = (body) => api('/location-issues', { method: 'POST', body });
+export const adminLocationIssues = (status) => api(`/admin/location-issues${qs({ status })}`);
+export const updateLocationIssue = (id, body) => api(`/admin/location-issues/${id}`, { method: 'PATCH', body });
 
 export const syncOfflineData = async () => (await offlineHelpers()).syncOffline(() => api('/offline/snapshot'));
 export const offlineStatus = async () => (await offlineHelpers()).readCache()
