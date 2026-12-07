@@ -60,9 +60,7 @@ export default function PublicPage() {
   const [debugEnabled, setDebugEnabled] = useState(() => isDebugEnabled());
   const [loadError, setLoadError] = useState('');
   const [landed, setLanded] = useState(false);
-  const [firstTip, setFirstTip] = useState(() => {
-    try { return localStorage.getItem('campus-nav-first-tip') !== '1'; } catch { return true; }
-  });
+  const [firstTip, setFirstTip] = useState(true);
   const [category, setCategory] = useState('All');
   const [startSel, setStartSel] = useState(null);
   const [destSel, setDestSel] = useState(null);
@@ -73,6 +71,7 @@ export default function PublicPage() {
   const [issueErr, setIssueErr] = useState('');
   const [issueForm, setIssueForm] = useState({ category: 'Incorrect nearest-building selection', description: '' });
   const [confirmNav, setConfirmNav] = useState(false);
+  const [tipMin, setTipMin] = useState(true);
   const [plannerMode, setPlannerMode] = useState('full'); // 'quick' (Plan a walk) | 'full' (Start navigation)
   const [mapType, setMapType] = useState(() => {
     try { return sessionStorage.getItem('campus-map-type') || 'satellite'; } catch { return 'satellite'; }
@@ -1648,38 +1647,33 @@ export default function PublicPage() {
           showMyLocation={false}
           mapType={mapType}
           onMapTypeChange={(t) => { setMapType(t); try { sessionStorage.setItem('campus-map-type', t); } catch {} }}
-          hideTypeToggle
         />
         <div className="current-building-badge" role="status" aria-live="polite">
           <strong>{buildingStatus.current}</strong>
           {rawGps && <span>GPS ±{Number.isFinite(rawGps.accuracy) ? `${Math.round(rawGps.accuracy)} m` : 'unknown'}</span>}
         </div>
-        {firstTip && (
-          <div className="first-tip-card" style={{ marginTop: 14, padding: '10px 12px', borderRadius: 12, fontSize: 13, display:'flex', alignItems:'flex-start', justifyContent:'space-between', gap:10 }}>
-            <div>
-              <strong>Tip:</strong> Search a destination, or use Start navigation for full planning.
-              {(() => {
-                const s = locations.find((l) => /library|reading/i.test(`${l.name} ${l.description || ''}`));
-                const d = locations.find((l) => /canteen|food|cafeteria|mess|snack/i.test(`${l.name} ${l.description || ''}`));
-                return s && d ? <div className="muted" style={{ marginTop: 4 }}>Try {s.name} → {d.name}</div> : null;
-              })()}
+        {firstTip && sheet === 'peek' && !selected && !navigating && (
+          tipMin ? (
+            <button
+              type="button"
+              className="first-tip-card"
+              style={{ position:'fixed', left: 12, bottom: 96, padding: '3px 8px', borderRadius: 999, fontSize: 11, lineHeight: 1, background:'rgba(255,255,255,0.96)', zIndex: 720, boxShadow:'0 1px 6px rgba(0,0,0,.10)', border:'1px solid #dbe5f3', width: 'auto', display: 'inline-flex', alignItems: 'center' }}
+              onClick={() => setTipMin(false)}
+              aria-label="Show tip"
+            >
+              Tip
+            </button>
+          ) : (
+            <div className="first-tip-card" style={{ position:'fixed', left: 12, bottom: 96, padding: '10px 12px', borderRadius: 14, fontSize: 13, display:'flex', alignItems:'flex-start', justifyContent:'space-between', gap:10, background:'rgba(255,255,255,0.97)', zIndex: 720, boxShadow:'0 4px 14px rgba(0,0,0,.12)', backdropFilter:'blur(6px)', flexWrap:'wrap', maxWidth: 'min(360px, calc(100vw - 24px))' }}>
+              <div style={{ minWidth: 0 }}>
+                <strong>Tip:</strong> Search a destination or use Start navigation.
+              </div>
+              <div className="first-tip-actions" style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+                <button type="button" className="link" onClick={() => setTipMin(true)}>Minimize</button>
+                <button type="button" className="link" onClick={() => { try { localStorage.setItem('campus-nav-first-tip', '1'); } catch {} setFirstTip(false); }}>Dismiss</button>
+              </div>
             </div>
-            <div className="first-tip-actions">
-              {(() => {
-                const s = locations.find((l) => /library|reading/i.test(`${l.name} ${l.description || ''}`));
-                const d = locations.find((l) => /canteen|food|cafeteria|mess|snack/i.test(`${l.name} ${l.description || ''}`));
-                return s && d ? (
-                  <button type="button" className="secondary" onClick={() => {
-                    setLanded(true); resetPlanning(); setStartSel(itemFor(s)); setDestSel(itemFor(d)); setSheet('half');
-                    try { localStorage.setItem('campus-nav-first-tip', '1'); } catch {}
-                    setFirstTip(false);
-                    setNotice(`Suggested route: ${s.name} → ${d.name}. Tap Find routes.`);
-                  }}>Try suggested route</button>
-                ) : null;
-              })()}
-              <button type="button" onClick={() => { try { localStorage.setItem('campus-nav-first-tip', '1'); } catch {} setFirstTip(false); }}>Dismiss</button>
-            </div>
-          </div>
+          )
         )}
       </div>
 
@@ -1691,12 +1685,8 @@ export default function PublicPage() {
         <div className="header-actions">
           <span className={`pill-link ${online ? 'online' : ''}`} title={online ? 'Online' : 'Offline — saved data is used'}>
             <span className="gps-dot" style={{ background: online ? 'var(--success)' : 'var(--warn)' }} />
-            {online ? 'Online' : 'Offline (saved data)'}
+            {online ? 'Online' : 'Offline'}
           </span>
-          <div style={{ display:'flex', gap:6, alignItems:'center' }}>
-            <button type="button" className={`pill-link${mapType==='standard' ? ' active' : ''}`} aria-pressed={mapType==='standard'} onClick={() => { setMapType('standard'); try { sessionStorage.setItem('campus-map-type','standard'); } catch {} }}>Map</button>
-            <button type="button" className={`pill-link${mapType==='satellite' ? ' active' : ''}`} aria-pressed={mapType==='satellite'} onClick={() => { setMapType('satellite'); try { sessionStorage.setItem('campus-map-type','satellite'); } catch {} }}>Satellite</button>
-          </div>
           <button type="button" className="pill-link" onClick={() => { setLanded(true); setSheet('half'); setIssueOpen(true); setIssueErr(''); setIssueMsg(''); }} aria-label="Report navigation issue" title="Report navigation issue">Report</button>
           <Link to="/admin/login" className="pill-link">Admin</Link>
         </div>
