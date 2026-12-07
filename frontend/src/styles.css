@@ -226,7 +226,7 @@ button.block { width: 100%; }
 .map-stage .leaflet-control-zoom a { width: 42px; height: 42px; line-height: 42px; font-size: 20px; }
 .rec-map .leaflet-control-zoom a { width: 42px; height: 42px; line-height: 42px; font-size: 20px; }
 .map-type-toggle {
-  position: absolute; top: 86px; right: 64px; z-index: 700;
+  position: absolute; top: 168px; right: 10px; z-index: 700;
   display: flex; gap: 4px; flex-wrap: nowrap;
   padding: 4px; border-radius: 10px;
   background: rgba(255,255,255,0.96); box-shadow: 0 1px 6px rgba(0,0,0,.2);
@@ -317,8 +317,24 @@ button.block { width: 100%; }
   .public-brand small { display: none; }
   .header-actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .header-actions .pill-link { padding: 6px 10px; font-size: 12px; }
-  .map-type-toggle { top: auto; right: 10px; bottom: 96px; gap: 3px; padding: 3px; }
+  .public-header--map {
+    align-items: center; flex-wrap: nowrap; gap: 4px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 8px 0;
+  }
+  .public-header--map .public-brand {
+    flex: 0 1 auto; min-width: 0; gap: 6px; padding: 5px 8px; font-size: 12px;
+  }
+  .public-header--map .brand-icon { width: 22px; height: 22px; font-size: 12px; }
+  .public-header--map .header-actions { flex: 0 0 auto; flex-wrap: nowrap; gap: 4px; }
+  .public-header--map .header-actions .pill-link { padding: 6px 7px; font-size: 11px; gap: 4px; }
+  .map-type-toggle { top: 168px; right: 10px; bottom: auto; gap: 3px; padding: 3px; }
   .map-type-toggle button { min-height: 32px; padding: 5px 8px; font-size: 11px; }
+}
+@media (max-width: 360px) {
+  .public-header--map .public-brand { gap: 5px; padding: 4px 6px; font-size: 11px; }
+  .public-header--map .brand-icon { width: 20px; height: 20px; font-size: 11px; }
+  .public-header--map .header-actions { gap: 3px; }
+  .public-header--map .header-actions .pill-link { padding: 4px 5px; font-size: 10px; }
 }
 
 /* Hero / landing */
@@ -338,6 +354,9 @@ button.block { width: 100%; }
 .hero-photo-wrap { margin: -22px -20px 16px; border-radius: 12px 12px 0 0; overflow: hidden; background: #dbe7f5; }
 .hero-photo { width: 100%; height: min(240px, 34dvh); object-fit: cover; display: block; }
 .hero-photo-caption { padding: 6px 10px; font-size: 11px; color: rgba(255,255,255,0.9); background: rgba(10, 35, 80, 0.45); margin-top: -28px; position: relative; }
+@media (max-width: 600px) {
+  .hero-photo { height: min(155px, 22dvh); }
+}
 
 /* Search box */
 .search-wrap { position: relative; }

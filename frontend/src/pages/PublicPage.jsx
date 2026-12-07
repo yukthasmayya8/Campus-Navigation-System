@@ -1676,7 +1676,7 @@ export default function PublicPage() {
         )}
       </div>
 
-      <header className="public-header">
+      <header className="public-header public-header--map">
         <div className="public-brand">
           <span className="brand-icon" aria-hidden="true">🧭</span>
           <span>SMVITM Navigate<small>Bantakal, Udupi</small></span>

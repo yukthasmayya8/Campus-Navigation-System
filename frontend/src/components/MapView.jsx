@@ -322,11 +322,11 @@ export default function MapView({
     }
   };
 
-  // Map type selector (top-left)
+  // Map type selector below the Leaflet zoom controls.
   return (
     <div className={`map ${className}`} style={height ? { height } : undefined}>
       <div ref={el} style={{ width: '100%', height: '100%' }} />
-      {/* Map type selector — placed clearly below the header so it never hides the brand. */}
+      {/* Keep the map type selector grouped with the zoom controls. */}
       <div className="map-type-toggle">
         <button type="button" onClick={() => handleMapTypeChange('standard')} aria-pressed={mapType === 'standard'}>Map (Leaflet)</button>
         <button type="button" aria-pressed={mapType === 'satellite'} onClick={() => handleMapTypeChange('satellite')}>Satellite map</button>
