@@ -71,6 +71,27 @@ Offline mode is read-only: authentication, administration, edits, uploads, issue
 
 ## Routing and navigation algorithms
 
+### Algorithms at a glance
+
+| Algorithm | Where it is used | Implementation |
+| --- | --- | --- |
+| Haversine distance | Graph edge weights and client-side GPS/place distance calculations | Computes great-circle distance between latitude/longitude coordinates using Earth radius `R = 6,371,008.8 m`; server-side spatial queries use PostGIS geography operations. |
+| Local metric projection | GPS filtering and point-to-route projection | Converts campus-scale coordinates to a local equirectangular frame so segment projections and filter state use metres. |
+| Walking graph + Dijkstra | Online and cached route planning | Converts published recordings into directed edges and minimizes total edge distance; edge direction follows the route's `one_way` or `bidirectional` setting. |
+| Constant-velocity Kalman filter | Live GPS tracking | Estimates position and velocity in the local metric frame; browser accuracy contributes measurement variance, while stale, inaccurate, and implausible fixes are rejected or held for consensus. |
+| Point-to-segment projection + hysteresis | Route map matching and progress | Projects each filtered fix onto candidate route segments, prefers a stable nearby segment, and keeps progress monotonic as GPS readings fluctuate. |
+| Ray-casting point-in-polygon | Building detection when a boundary is supplied | Tests a GPS point against explicitly provided polygon rings. Without a boundary, candidate places are ranked by Haversine distance to their reference points. |
+| Median absolute deviation (MAD) + inverse-variance weighting | Entrance-coordinate survey | Rejects coordinate outliers, then combines retained observations with weights derived from reported GPS accuracy. |
+
+For two coordinates in radians, the Haversine distance is:
+
+```text
+a = sin²(Δφ / 2) + cos(φ1) · cos(φ2) · sin²(Δλ / 2)
+d = 2R · asin(√a)
+```
+
+For a route graph `G = (V, E)` with edge distances `w(e)`, route planning minimizes `Σ w(e)` over directed paths from the source node to the destination node. GPS matching is separate from route planning: it projects the filtered device position onto the selected route geometry to estimate the nearest segment and cumulative progress.
+
 ### Navigation lifecycle
 
 The public navigation flow uses the published route geometry as its source of truth:
@@ -97,7 +118,7 @@ The backend builds a directed weighted graph from active, published route record
 
 The public planner returns direct recorded alternatives and, when available, a graph-computed path. The graph path is used when the published network connects the selected locations but no direct recorded route is available. If there is no usable connection, the API reports that a route is unavailable rather than deriving one from road maps or building coordinates.
 
-The client also contains a **Yen-style K-shortest-path helper** (`kShortestPaths`, default `K = 3`) for graph exploration. The current public backend endpoint does **not** return three graph alternatives: it returns a single graph shortest path alongside eligible directly recorded alternatives.
+The client also contains a `kShortestPaths` helper that explores alternate paths by iteratively removing edges and rerunning Dijkstra. It is not used by the public backend route endpoint. That endpoint returns one graph shortest path alongside any eligible directly recorded alternatives.
 
 Gaps between separated GPS recordings are not rendered or treated as traversable edges, and their distance is not included in route totals. The default recording-gap threshold is **15 seconds** (`GPS_GAP_AFTER_MS`); publication requires an administrator to acknowledge detected gaps.
 
