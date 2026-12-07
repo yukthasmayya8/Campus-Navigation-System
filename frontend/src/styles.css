@@ -226,7 +226,7 @@ button.block { width: 100%; }
 .map-stage .leaflet-control-zoom a { width: 42px; height: 42px; line-height: 42px; font-size: 20px; }
 .rec-map .leaflet-control-zoom a { width: 42px; height: 42px; line-height: 42px; font-size: 20px; }
 .map-type-toggle {
-  position: absolute; top: 168px; right: 10px; z-index: 700;
+  position: absolute; top: 58px; left: 18px; right: auto; z-index: 700;
   display: flex; gap: 4px; flex-wrap: nowrap;
   padding: 4px; border-radius: 10px;
   background: rgba(255,255,255,0.96); box-shadow: 0 1px 6px rgba(0,0,0,.2);
@@ -291,6 +291,16 @@ button.block { width: 100%; }
   content: ''; width: 44px; height: 5px; border-radius: 999px; background: hsl(220, 12%, 82%);
 }
 .sheet-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 2px 16px 20px; }
+.navigation-scale-control {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  min-height: 40px; margin: -2px 0 8px; padding: 4px 0;
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.navigation-scale-control > span { flex: 1; color: var(--muted); font-size: 12px; }
+.navigation-scale-control button { width: 40px; min-width: 40px; min-height: 34px; padding: 6px; font-size: 16px; }
+.navigation-scale-control output { min-width: 42px; color: var(--ink-soft); font-size: 12px; text-align: center; }
+.sheet-content { zoom: 1; }
 
 .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .sheet-title { font-size: 20px; font-weight: 700; letter-spacing: -0.03em; }
@@ -327,7 +337,7 @@ button.block { width: 100%; }
   .public-header--map .brand-icon { width: 22px; height: 22px; font-size: 12px; }
   .public-header--map .header-actions { flex: 0 0 auto; flex-wrap: nowrap; gap: 4px; }
   .public-header--map .header-actions .pill-link { padding: 6px 7px; font-size: 11px; gap: 4px; }
-  .map-type-toggle { top: 168px; right: 10px; bottom: auto; gap: 3px; padding: 3px; }
+  .map-type-toggle { top: 52px; left: 8px; right: auto; bottom: auto; gap: 3px; padding: 3px; }
   .map-type-toggle button { min-height: 32px; padding: 5px 8px; font-size: 11px; }
 }
 @media (max-width: 360px) {

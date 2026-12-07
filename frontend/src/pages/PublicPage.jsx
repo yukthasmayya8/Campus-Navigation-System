@@ -61,6 +61,7 @@ export default function PublicPage() {
   const [loadError, setLoadError] = useState('');
   const [landed, setLanded] = useState(false);
   const [firstTip, setFirstTip] = useState(true);
+  const [navigationScale, setNavigationScale] = useState(1);
   const [category, setCategory] = useState('All');
   const [startSel, setStartSel] = useState(null);
   const [destSel, setDestSel] = useState(null);
@@ -1713,7 +1714,15 @@ export default function PublicPage() {
           aria-label={sheet === 'full' ? 'Collapse panel' : 'Expand panel'}
           onClick={() => setSheet((s) => (s === 'full' ? 'half' : s === 'half' ? 'full' : 'half'))}
         />
-        <div className="sheet-scroll">{sheetBody()}</div>
+        <div className="sheet-scroll">
+          <div className="navigation-scale-control" role="group" aria-label="Navigation interface size">
+            <span>UI size</span>
+            <button type="button" onClick={() => setNavigationScale((scale) => Math.max(0.8, Number((scale - 0.1).toFixed(1))))} disabled={navigationScale <= 0.8} aria-label="Decrease navigation interface size">−</button>
+            <output aria-live="polite">{Math.round(navigationScale * 100)}%</output>
+            <button type="button" onClick={() => setNavigationScale((scale) => Math.min(1.3, Number((scale + 0.1).toFixed(1))))} disabled={navigationScale >= 1.3} aria-label="Increase navigation interface size">+</button>
+          </div>
+          <div className="sheet-content" style={{ zoom: navigationScale }}>{sheetBody()}</div>
+        </div>
       </section>
 
       {suggestOpen && (
