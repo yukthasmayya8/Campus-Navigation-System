@@ -1654,7 +1654,7 @@ export default function PublicPage() {
           {rawGps && <span>GPS ±{Number.isFinite(rawGps.accuracy) ? `${Math.round(rawGps.accuracy)} m` : 'unknown'}</span>}
         </div>
         {firstTip && (
-          <div className="first-tip-card" style={{ marginTop: 64, padding: '10px 12px', borderRadius: 12, fontSize: 13, display:'flex', alignItems:'flex-start', justifyContent:'space-between', gap:10 }}>
+          <div className="first-tip-card" style={{ marginTop: 14, padding: '10px 12px', borderRadius: 12, fontSize: 13, display:'flex', alignItems:'flex-start', justifyContent:'space-between', gap:10, background:'#fff', position:'relative', zIndex: 720 }}>
             <div>
               <strong>Tip:</strong> Search a destination, or use Start navigation for full planning.
               {(() => {
