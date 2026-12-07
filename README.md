@@ -60,35 +60,52 @@ Offline mode is read-only: authentication, administration, edits, uploads, issue
 
 ## Route planning and GPS behavior
 
+### Navigation, from route selection to arrival
+
+The public navigation flow uses the published route geometry as its source of truth:
+
+1. **Choose a start and destination.** A user selects campus locations, or requests a route from their current position. A nearby-building suggestion is not automatically substituted for a manually selected start.
+2. **Load eligible paths.** For building-to-building requests, the client asks `GET /api/routes?from=<id>&to=<id>`. The server returns matching active, published recordings (including reverse traversal only for bidirectional routes) and a graph-computed route when a connected published path exists.
+3. **Choose the path.** Direct recordings are shown as route alternatives. If none are available but the published graph connects the locations, the graph path is presented instead. If neither source yields a valid path, navigation cannot start with a fabricated route.
+4. **Acquire live fixes.** The browser's Geolocation API supplies coordinates, accuracy, heading, speed, and timestamps. GPS requires HTTPS on real devices (localhost is allowed). The app shows GPS quality separately from the selected route.
+5. **Validate and filter each fix.** The navigation filter rejects invalid coordinates, fixes older than **10 seconds**, fixes with reported accuracy worse than **30 metres**, and out-of-order timestamps. Accepted coordinates are converted to a local metric frame and smoothed with a constant-velocity Kalman filter; reported accuracy supplies the measurement-noise estimate.
+6. **Match the fix to the route.** The filtered position is projected onto candidate recorded line segments. The closest plausible segment is selected, with a **5-metre segment-switch margin** to prevent small GPS fluctuations from switching the match. The projected point is only for map matching and progress; it does not replace the device's GPS coordinate or alter the saved route.
+7. **Update guidance and state.** Progress and remaining distance are measured along the recorded geometry. The UI can show the next waypoint, path distance, GPS confidence, off-route status, and arrival status. Optional speech and compass guidance use browser/device capabilities.
+
+When navigating from a current GPS position rather than a selected start building, the client must find a recorded route that begins close enough to that position. The graph helper can project the position onto a walking edge and insert a temporary node into a copy of the graph; this does not mutate the shared graph or create new persisted route data. If a distinct verified alternative is found after leaving the selected path, it is offered to the user for confirmation. The active route is never silently replaced.
+
 ### Published walking network
 
 The backend builds a directed weighted graph from active, published route recordings:
 
-1. Consecutive recorded points form walkable edges. Edge distance is calculated from their coordinates, and the original geometry is retained for rendering.
-2. Points within **6 metres** are merged into a graph node so that nearby recordings can connect.
-3. Route endpoints and named waypoints act as graph anchors. If a location cannot be matched to an existing anchor, it must be within the configured snap distance (`GRAPH_MAX_SNAP_M`, default **40 metres**) of the walking network.
+1. Consecutive recorded GPS points form walkable directed edges. Their weights are calculated with the **Haversine formula** (distance over the Earth's surface), while the recorded coordinates are retained as the route geometry.
+2. Points within **6 metres** are merged into a graph node so that nearby recordings can connect. Route endpoints and named waypoints associate location IDs with graph nodes.
+3. When a requested location has no exact anchor, the nearest graph node must be within `GRAPH_MAX_SNAP_M` (default **40 metres**). If either endpoint is farther away, the graph route is unavailable; the service does not bridge the gap.
 4. Bidirectional routes contribute edges in both directions. A route marked `one_way` contributes only forward edges.
-5. The backend uses **Dijkstra's shortest-path algorithm**, weighted by distance, to find a shortest connected path.
+5. The backend applies **Dijkstra's shortest-path algorithm**, weighted by metres, to find a minimum-distance path through the connected graph. It reconstructs the ordered edges and geometry for the response.
 
 The public planner returns direct recorded alternatives and, when available, a graph-computed path. The graph path is used when the published network connects the selected locations but no direct recorded route is available. If there is no usable connection, the API reports that a route is unavailable rather than deriving one from road maps or building coordinates.
 
-For GPS-origin navigation, the client can project a position onto a nearby graph segment and calculate a path from that position. Navigation recovery uses published geometry and offers a distinct alternative for user confirmation; it never switches routes automatically. Gaps between separated GPS recordings are not rendered or treated as traversable edges, and their distance is not included in route totals.
+The client also contains a **Yen-style K-shortest-path helper** (`kShortestPaths`, default `K = 3`) for graph exploration. The current public backend endpoint does **not** return three graph alternatives: it returns a single graph shortest path alongside eligible directly recorded alternatives.
+
+Gaps between separated GPS recordings are not rendered or treated as traversable edges, and their distance is not included in route totals. The default recording-gap threshold is **15 seconds** (`GPS_GAP_AFTER_MS`); publication requires an administrator to acknowledge detected gaps.
 
 ### GPS tracking and arrival
 
-- **Fix validation:** Navigation rejects invalid coordinates, stale readings, and readings with excessive reported inaccuracy before using them for route calculations.
-- **Position filtering:** GPS measurements are smoothed using a constant-velocity Kalman filter. Implausible movement is not accepted unless multiple consistent fixes support the change.
-- **Map matching:** Filtered positions are projected onto recorded path segments. Progress follows route geometry and is kept monotonic to reduce regressions caused by GPS noise.
-- **Off-route feedback:** The default corridor starts at **30 metres** and widens to account for reported GPS uncertainty. A sustained set of qualifying fixes is required; weak-accuracy readings alone do not declare a user off-route.
-- **Arrival feedback:** Arrival is based on proximity to the final segment and remaining route distance, with consecutive confirmations to reduce false arrivals.
+- **Coordinate and distance calculations:** Route-edge lengths and point-to-route distances use the Haversine formula. For local point-to-segment projection and filtering, latitude/longitude is mapped to a campus-scale tangent/equirectangular metric frame.
+- **Position filtering:** The constant-velocity Kalman filter predicts position and velocity between fixes, then updates the estimate using reported GPS accuracy as measurement variance. A sudden implied speed above **4 m/s** is treated as a possible jump; the new position is accepted only after **3 consecutive fixes** agree within a tolerance based on GPS accuracy. Stationary drift is damped.
+- **Map matching and progress:** Each accepted position is projected onto route segments and the nearest plausible projection is considered. Segment-switch hysteresis avoids switching for small distance differences. Progress is monotonic, with a **3-metre** progress hysteresis, so a noisy fix does not move the navigation indicator backwards. Remaining distance is computed along the route, not as a straight line to the destination.
+- **Off-route feedback:** The distance threshold is `max(30 m, 2 × reported accuracy)`. At least **3 consecutive qualifying fixes** are required. Fixes with reported accuracy worse than **25 metres** are marked weak and cannot trigger an off-route claim. The warning clears after **2 consecutive** clearly on-route fixes.
+- **Arrival feedback:** A fix must be on the final recorded segment, close enough to the route endpoint and within `max(15 m, reported accuracy)` of the route. When destination entrance coordinates are available, proximity to those coordinates is checked too. **2 consecutive qualifying fixes** are required before arrival is announced.
+- **Landmarks and heading:** The next waypoint is selected from the ordered route waypoints ahead of current progress. While moving faster than **1 m/s**, GPS course-over-ground is preferred for heading; otherwise, device orientation is used when available. If neither source is trustworthy, no heading indicator is asserted.
 
 These are conservative software thresholds, not guarantees of location accuracy. The client thresholds are centralized in `frontend/src/lib/gpsThresholds.js`; server-side route-recording gap and graph-snap settings are described in [`backend/.env.example`](backend/.env.example).
 
 ### Building coordinates and field surveys
 
-When verified building-boundary geometry is available, the client can use point-in-polygon detection. Otherwise, nearest-location results are approximate proximity suggestions. A suggestion does not silently change the selected navigation start.
+When verified building-boundary geometry is available, the client uses a **ray-casting point-in-polygon test** to check whether a fix lies inside the supplied boundary. Otherwise, nearest-location results are approximate proximity suggestions computed by Haversine distance. Low-quality or stale fixes, ambiguous nearby candidates, and locations farther than **80 metres** are not treated as a building suggestion. A candidate switch requires **3 consistent fixes** and sufficient distance improvement. A suggestion does not silently change the selected navigation start.
 
-The field-survey workflow collects multiple GPS samples and rejects readings outside the accepted accuracy range. The survey calculation uses a local metric frame, median-absolute-deviation outlier rejection, and accuracy-weighted averaging. The reported radius describes the observed spread of retained samples; it is not a guaranteed GPS error bound. Two independent sessions more than **8 metres** apart are flagged for a follow-up survey. See [`docs/FIELD_TESTING.md`](docs/FIELD_TESTING.md) for the on-campus validation checklist.
+The field-survey workflow collects GPS samples for **45–60 seconds**, accepts reported accuracy of **15 metres or better**, and requires at least **20 samples**. The survey calculation uses a local metric frame, coordinate-wise median absolute deviation (MAD) to reject outliers, then inverse-variance weighted averaging. The reported 95th-percentile radius describes the observed spread of retained samples; it is not a guaranteed GPS error bound. Two independent sessions more than **8 metres** apart are flagged for a follow-up survey. See [`docs/FIELD_TESTING.md`](docs/FIELD_TESTING.md) for the on-campus validation checklist.
 
 ## Architecture and data model
 
