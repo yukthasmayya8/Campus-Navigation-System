@@ -317,8 +317,8 @@ button.block { width: 100%; }
 }
 .hero h2 { font-size: 21px; margin-bottom: 4px; }
 .hero p { font-size: 13px; opacity: 0.92; margin-bottom: 14px; }
-.hero .hero-actions { display: flex; gap: 8px; }
-.hero button { background: hsl(0, 0%, 100%, 0.16); border-color: hsl(0, 0%, 100%, 0.34); color: #fff; }
+.hero .hero-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.hero button { background: hsl(0, 0%, 100%, 0.16); border-color: hsl(0, 0%, 100%, 0.34); color: #fff; flex: 1 1 auto; min-width: 120px; white-space: normal; }
 .hero button:hover { background: hsl(0, 0%, 100%, 0.25); }
 .hero button.hero-main { background: #fff; color: var(--brand); border: none; font-weight: 600; }
 .hero button.hero-main:hover { background: hsl(214, 100%, 96%); }
