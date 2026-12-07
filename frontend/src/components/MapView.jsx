@@ -327,7 +327,7 @@ export default function MapView({
     <div className={`map ${className}`} style={height ? { height } : undefined}>
       <div ref={el} style={{ width: '100%', height: '100%' }} />
       {/* Map type selector — placed clearly below the header so it never hides the brand. */}
-      <div className="map-type-toggle" style={{ position: 'absolute', top: 72, left: 10, zIndex: 460, display: 'flex', gap: 4, background: 'rgba(255,255,255,0.95)', backdropFilter: 'blur(6px)', borderRadius: 8, padding: 3, boxShadow: '0 2px 6px rgba(0,0,0,0.18)', border: '1px solid rgba(0,0,0,0.08)' }}>
+      <div className="map-type-toggle" style={{ position: 'absolute', right: 10, bottom: 110, zIndex: 700, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         <button type="button" onClick={() => handleMapTypeChange('standard')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'standard' ? '#1a73e8' : 'transparent', color: mapType === 'standard' ? '#fff' : '#333', cursor: 'pointer' }} aria-pressed={mapType==='standard'}>Map (Leaflet)</button>
         <button type="button" aria-pressed={mapType==='satellite'} onClick={() => handleMapTypeChange('satellite')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'satellite' ? '#1a73e8' : 'transparent', color: mapType === 'satellite' ? '#fff' : '#333', cursor: 'pointer' }} >Satellite map</button>
       </div>

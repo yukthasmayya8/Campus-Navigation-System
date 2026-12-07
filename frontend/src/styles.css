@@ -299,6 +299,16 @@ button.block { width: 100%; }
   .offline-bar { left: 18px; right: auto; width: 400px; top: 76px; }
 }
 
+/* Header mobile */
+@media (max-width: 640px) {
+  .public-header { padding: 10px 12px; gap: 8px; flex-wrap: wrap; }
+  .public-brand { font-size: 16px; }
+  .public-brand small { display: none; }
+  .header-actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .header-actions .pill-link { padding: 6px 10px; font-size: 12px; }
+  .map-type-toggle { right: 10px; bottom: 96px; }
+}
+
 /* Hero / landing */
 .hero {
   background: linear-gradient(140deg, hsl(214, 85%, 42%), hsl(196, 82%, 38%));

@@ -1648,7 +1648,6 @@ export default function PublicPage() {
           showMyLocation={false}
           mapType={mapType}
           onMapTypeChange={(t) => { setMapType(t); try { sessionStorage.setItem('campus-map-type', t); } catch {} }}
-          hideTypeToggle
         />
         <div className="current-building-badge" role="status" aria-live="polite">
           <strong>{buildingStatus.current}</strong>
@@ -1691,12 +1690,8 @@ export default function PublicPage() {
         <div className="header-actions">
           <span className={`pill-link ${online ? 'online' : ''}`} title={online ? 'Online' : 'Offline — saved data is used'}>
             <span className="gps-dot" style={{ background: online ? 'var(--success)' : 'var(--warn)' }} />
-            {online ? 'Online' : 'Offline (saved data)'}
+            {online ? 'Online' : 'Offline'}
           </span>
-          <div style={{ display:'flex', gap:6, alignItems:'center' }}>
-            <button type="button" className={`pill-link${mapType==='standard' ? ' active' : ''}`} aria-pressed={mapType==='standard'} onClick={() => { setMapType('standard'); try { sessionStorage.setItem('campus-map-type','standard'); } catch {} }}>Map</button>
-            <button type="button" className={`pill-link${mapType==='satellite' ? ' active' : ''}`} aria-pressed={mapType==='satellite'} onClick={() => { setMapType('satellite'); try { sessionStorage.setItem('campus-map-type','satellite'); } catch {} }}>Satellite</button>
-          </div>
           <button type="button" className="pill-link" onClick={() => { setLanded(true); setSheet('half'); setIssueOpen(true); setIssueErr(''); setIssueMsg(''); }} aria-label="Report navigation issue" title="Report navigation issue">Report</button>
           <Link to="/admin/login" className="pill-link">Admin</Link>
         </div>
