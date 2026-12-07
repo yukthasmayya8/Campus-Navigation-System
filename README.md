@@ -22,7 +22,7 @@ A full-stack campus wayfinding application for **Shri Madhwa Vadiraja Institute 
 - [Commands, tests, and build](#commands-tests-and-build)
 - [API overview](#api-overview)
 - [Deployment](#deployment)
-- [Limitations and operational notes](#limitations-and-operational-notes)
+- [Current scope](#current-scope)
 - [Documentation](#documentation)
 - [Project team](#project-team)
 - [License](#license)
@@ -31,14 +31,14 @@ A full-stack campus wayfinding application for **Shri Madhwa Vadiraja Institute 
 
 The public application helps students and visitors find campus locations, compare walking routes, and navigate with live GPS feedback. The administration tools let authorized staff maintain location data, record and publish walking paths, review suggestions and reports, and manage accounts.
 
-The system stores locations, route metadata and geometry, waypoints, user accounts, version history, and audit records in PostgreSQL. Public navigation uses active locations and published paths; drafts remain in the admin workflow. Seeded campus locations and traces are demonstration data and should be field-verified before being used for real-world directions.
+The system stores locations, route metadata and geometry, waypoints, user accounts, version history, and audit records in PostgreSQL. Public navigation uses active locations and published paths; drafts remain in the admin workflow.
 
 ## Capabilities
 
 ### Find places and plan a route
 
 - Browse an interactive campus map and searchable building directory, with location details, categories, and photos.
-- Search active locations by name or find nearby locations using device coordinates. Nearby building results are suggestions based on reference coordinates, not proof that someone is inside a building.
+- Search active locations by name or find nearby locations using device coordinates.
 - Switch between the available map views, inspect location details, and share a planned trip using `?from=<location-id>&to=<location-id>` URL parameters.
 - Compare published route options and view route distance, waypoints, GPS recording gaps, and recorded accessibility details.
 - Plan a route through connected published recordings when no direct recording is available. One-way recordings are not reversed.
@@ -110,13 +110,13 @@ Gaps between separated GPS recordings are not rendered or treated as traversable
 - **Arrival feedback:** A fix must be on the final recorded segment, close enough to the route endpoint and within `max(15 m, reported accuracy)` of the route. When destination entrance coordinates are available, proximity to those coordinates is checked too. **2 consecutive qualifying fixes** are required before arrival is announced.
 - **Landmarks and heading:** The next waypoint is selected from the ordered route waypoints ahead of current progress. While moving faster than **1 m/s**, GPS course-over-ground is preferred for heading; otherwise, device orientation is used when available. If neither source is trustworthy, no heading indicator is asserted.
 
-These are conservative software thresholds, not guarantees of location accuracy. The client thresholds are centralized in `frontend/src/lib/gpsThresholds.js`; server-side route-recording gap and graph-snap settings are described in [`backend/.env.example`](backend/.env.example).
+Client thresholds are centralized in `frontend/src/lib/gpsThresholds.js`; server-side route-recording gap and graph-snap settings are described in [`backend/.env.example`](backend/.env.example).
 
 ### Building detection and field surveys
 
-When verified building-boundary geometry is available, the client uses a **ray-casting point-in-polygon test** to check whether a fix lies inside the supplied boundary. Otherwise, nearest-location results are approximate proximity suggestions computed by Haversine distance. Low-quality or stale fixes, ambiguous nearby candidates, and locations farther than **80 metres** are not treated as a building suggestion. A candidate switch requires **3 consistent fixes** and sufficient distance improvement. A suggestion does not silently change the selected navigation start.
+When building-boundary geometry is supplied, the client uses a **ray-casting point-in-polygon test** to match a fix to a boundary. Otherwise, it ranks candidate locations by Haversine distance from their reference coordinates. Detection filters stale or low-quality fixes, treats nearby candidates as ambiguous when their distance lead is within GPS uncertainty, and requires **3 consistent fixes** plus sufficient distance improvement before switching candidates. A detected building does not silently change the selected navigation start.
 
-The field-survey workflow collects GPS samples for **45–60 seconds**, accepts reported accuracy of **15 metres or better**, and requires at least **20 samples**. The survey calculation uses a local metric frame, coordinate-wise median absolute deviation (MAD) to reject outliers, then inverse-variance weighted averaging. The reported 95th-percentile radius describes the observed spread of retained samples; it is not a guaranteed GPS error bound. Two independent sessions more than **8 metres** apart are flagged for a follow-up survey. See [`docs/FIELD_TESTING.md`](docs/FIELD_TESTING.md) for the on-campus validation checklist.
+The field-survey workflow collects GPS samples for **45–60 seconds**, accepts reported accuracy of **15 metres or better**, and requires at least **20 samples**. The survey calculation uses a local metric frame, coordinate-wise median absolute deviation (MAD) to reject outliers, then inverse-variance weighted averaging. The result records the 95th-percentile radius of retained samples, sample count, rejected count, survey method, and capture time. Two independent sessions more than **8 metres** apart are flagged for a follow-up survey. See [`docs/FIELD_TESTING.md`](docs/FIELD_TESTING.md) for the on-campus validation checklist.
 
 ## Architecture and data model
 
@@ -136,7 +136,21 @@ PostgreSQL + PostGIS
   └─ Users, version snapshots, and audit history
 ```
 
-The frontend is a Vite-built React single-page application; Leaflet renders maps and recorded path geometry. The Express API validates requests, enforces roles, and performs database operations. PostgreSQL is the system of record. PostGIS supports geography queries and spatial indexes; `pg_trgm` supports indexed text similarity search. Database setup is managed by the repeatable schema migration in `backend/db/schema.sql`.
+The frontend is a Vite-built React single-page application; Leaflet renders maps and recorded path geometry. The shared frontend API client sends credentials with requests, normalizes API errors, and provides offline fallbacks for public reads. The Express API validates requests, enforces roles, and performs database operations. PostgreSQL is the system of record. PostGIS supports geography queries and spatial indexes; `pg_trgm` supports indexed text similarity search. Database setup is managed by the repeatable schema migration in `backend/db/schema.sql`.
+
+### Data model
+
+| Entity | Stored data and purpose |
+| --- | --- |
+| `locations` | Named campus places, latitude/longitude, generated PostGIS geography point, category, image URL, active state, version, and field-survey metadata. |
+| `routes` | Source and destination locations, directionality, accessibility attributes, draft/active/inactive state, and version. |
+| `route_points` | Ordered latitude/longitude samples for route geometry, with optional accuracy and recording timestamp. A unique `(route_id, sequence_number)` constraint makes point order explicit. |
+| `route_waypoints` | Ordered references from a route to named campus locations. |
+| `location_suggestions`, `location_issue_reports` | Public-submitted places and GPS/location reports with review state and administrator notes. Issue reports use a unique client report ID to make retry safe. |
+| `users`, `roles`, `password_reset_tokens` | Admin and Super Admin accounts, role assignments, password hashes, and expiring reset-token hashes. |
+| `location_versions`, `route_versions`, `audit_logs` | JSONB snapshots, version history, and administrator action records for changes and recovery workflows. |
+
+Spatial columns use SRID 4326 geography points. GiST indexes support spatial lookups, and a GIN trigram index on normalized location names supports fuzzy name matching. Route length is calculated over geography; the navigation graph retains the ordered recorded points used to construct each edge.
 
 Important integrity controls include:
 
@@ -144,6 +158,18 @@ Important integrity controls include:
 - Mutating admin operations use optimistic version checks to reject stale edits. Version and audit writes are grouped with the related database changes in transactions.
 - Route point batches are idempotent by sequence number, allowing safe retry of a recording upload.
 - Public planning reads active locations and published route geometry; draft routes remain in the admin workflow.
+- Route publication requires at least two recorded points and active endpoints/waypoints. Recording-time gaps over `GPS_GAP_AFTER_MS` are returned to the administrator and must be explicitly acknowledged.
+
+### Request and data flow
+
+```text
+Browser
+  ├─ Public reads ──> Express public routes ──> location/route services ──> PostgreSQL + PostGIS
+  ├─ Admin writes ──> cookie/JWT + role checks ──> versioned transaction ──> audit/version records
+  └─ Offline reads ─> IndexedDB snapshot; route fallback builds a client graph from cached recordings
+```
+
+For an online route request, the API loads only eligible published route data, checks direct recordings and graph connectivity, and returns route geometry and distance. If the network is unavailable, the client can use the offline snapshot: it first checks cached direct recordings, then builds a graph from cached routes and runs Dijkstra when both locations can be attached to that graph. It returns no route when the cached graph cannot connect them.
 
 ### Technology stack
 
@@ -158,6 +184,19 @@ Important integrity controls include:
 | Offline support | Service worker, IndexedDB, cached map tiles |
 | Testing | Node.js built-in test runner; PostGIS-backed integration tests |
 | Hosting | Netlify frontend, Render API, Neon database |
+
+### Implementation map
+
+| Responsibility | Main implementation |
+| --- | --- |
+| React routes and public navigation screen | `frontend/src/App.tsx`, `frontend/src/pages/PublicPage.jsx` |
+| API client and offline-aware public reads | `frontend/src/api.js` |
+| GPS filtering and navigation state | `frontend/src/lib/positionFilter.js`, `frontend/src/lib/tracker.js`, `frontend/src/lib/gpsThresholds.js` |
+| Client graph and geometry algorithms | `frontend/src/lib/routeGraph.js`, `frontend/src/lib/geo.js`, `frontend/src/lib/routeLogic.js` |
+| Building detection and survey statistics | `frontend/src/lib/buildingDetection.js`, `frontend/src/lib/survey.js` |
+| HTTP routes and middleware | `backend/src/routes/`, `backend/src/middleware/`, `backend/src/app.js` |
+| Route graph, route lifecycle, and audit/version services | `backend/src/services/walkingGraph.js`, `backend/src/services/routes.js`, `backend/src/services/audit.js` |
+| Database schema and migration | `backend/db/schema.sql`, `backend/scripts/migrate.js` |
 
 ## Local setup
 
@@ -223,7 +262,7 @@ The backend loads configuration from `backend/.env` during local development. At
 | `GRAPH_MAX_SNAP_M` | Optional; `40` metres | Maximum distance to connect an unanchored location to recorded walking geometry. |
 | `GPS_GAP_AFTER_MS` | Optional; `15000` ms | Recording gap above which route publication requires acknowledgement. |
 | `TRASH_RETENTION_DAYS` | Optional; `30` days | Restorable retention period for soft-deleted records. |
-| `STORAGE_DRIVER`, `UPLOAD_DIR` | Optional; `local`, `uploads` | Current image storage driver and local upload directory. Local storage is not durable on ephemeral hosts. |
+| `STORAGE_DRIVER`, `UPLOAD_DIR` | Optional; `local`, `uploads` | Current image storage driver and local upload directory. |
 | `SMTP_URL`, `MAIL_FROM`, `FRONTEND_URL` | Optional | Email transport and reset-link settings for password recovery. |
 
 Other supported settings, including upload limits, duplicate-location radius, API port, and rate limits, are listed in [`backend/.env.example`](backend/.env.example). The frontend can be configured with `VITE_API_URL` when it needs to call an API on a different origin; the default local Vite configuration proxies `/api` and `/uploads`.
@@ -269,19 +308,14 @@ Deployment configuration is included in the repository:
 - `render.yaml` — backend service configuration and health check
 - `vercel.json` — frontend hosting configuration
 
-Production requires a PostgreSQL database with PostGIS, a strong `JWT_SECRET`, HTTPS, and correctly configured database and frontend origins. Configure SMTP to send password-reset emails. The current image-storage driver uses the local filesystem, which may not persist across host restarts; production deployments should use durable storage. See [`DEPLOYMENT.md`](DEPLOYMENT.md) and [`docs/DEPLOYMENT_RUNBOOK.md`](docs/DEPLOYMENT_RUNBOOK.md) for operational guidance.
+Production requires a PostgreSQL database with PostGIS, a strong `JWT_SECRET`, HTTPS, and correctly configured database and frontend origins. Configure SMTP to send password-reset emails. See [`DEPLOYMENT.md`](DEPLOYMENT.md) and [`docs/DEPLOYMENT_RUNBOOK.md`](docs/DEPLOYMENT_RUNBOOK.md) for operational guidance.
 
-For a production deployment, set `DATABASE_URL`, `DATABASE_SSL=true` when required by the database provider, `COOKIE_SECURE=true`, and the correct `CORS_ORIGINS`, `PUBLIC_BASE_URL`, and `FRONTEND_URL`. The Render configuration runs the migration as part of service startup. The migration provisions a Super Admin only when appropriate credentials are supplied and no Super Admin already exists; it does not overwrite existing accounts. Configure durable image storage before relying on uploaded images in production.
+For a production deployment, set `DATABASE_URL`, `DATABASE_SSL=true` when required by the database provider, `COOKIE_SECURE=true`, and the correct `CORS_ORIGINS`, `PUBLIC_BASE_URL`, and `FRONTEND_URL`. The Render configuration runs the migration as part of service startup. The migration provisions a Super Admin only when appropriate credentials are supplied and no Super Admin already exists; it does not overwrite existing accounts.
 
-## Limitations and operational notes
+## Current scope
 
-- Navigation supports outdoor, building-to-building directions; indoor positioning and room-level navigation are not implemented.
-- Seeded location coordinates and route traces are approximate demonstration data. Verify and refine them through on-campus field recording before relying on them for directions.
-- GPS performance depends on device hardware, permissions, browser behavior, and the environment.
-- Building proximity is approximate unless verified boundary geometry is supplied; current seed data does not include verified building boundaries.
-- Offline mode depends on previously synchronized data and previously viewed map tiles. Administrative changes and server-side rerouting require connectivity.
-- Accessibility metadata includes route information such as stairs, ramps, and covered sections, but may be unknown or incomplete. An unknown value is not confirmation that a route is accessible, and metadata is not a guarantee of accessibility.
-- Images are stored using the local filesystem driver by default. Hosted environments with ephemeral filesystems can lose uploads after restart unless persistent or object storage is configured.
+- Navigation covers outdoor, building-to-building routes. Indoor positioning, floor plans, and room-level directions are not implemented.
+- Offline mode supports cached public data and route geometry. Administrative actions and route synchronization require the API; route planning can use the cached client graph when synchronized route data is available.
 
 ## Documentation
 
