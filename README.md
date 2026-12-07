@@ -2,27 +2,38 @@
 
 A full-stack campus wayfinding application for **Shri Madhwa Vadiraja Institute of Technology and Management (SMVITM), Bantakal, Karnataka**. Visitors can explore campus locations and navigate published walking routes; authorized administrators can maintain location data and record, review, and publish routes.
 
-**Live application:** [campus-navigation-system-smvitm.netlify.app](https://campus-navigation-system-smvitm.netlify.app)
+[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=20232A)](https://react.dev/) [![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/) [![Express](https://img.shields.io/badge/Express-4-000000?logo=express&logoColor=white)](https://expressjs.com/) [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-PostGIS-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/) [![Leaflet](https://img.shields.io/badge/Maps-Leaflet-199900?logo=leaflet&logoColor=white)](https://leafletjs.com/)
 
-**API health:** [campus-navigation-system-5bj3.onrender.com/api/health](https://campus-navigation-system-5bj3.onrender.com/api/health)
+[![Frontend](https://img.shields.io/badge/Frontend-Netlify-00C7B7?logo=netlify&logoColor=white)](https://campus-navigation-system-smvitm.netlify.app) [![Backend](https://img.shields.io/badge/Backend-Render-46E3B7?logo=render&logoColor=111111)](https://campus-navigation-system-5bj3.onrender.com/api/health) [![Database](https://img.shields.io/badge/Database-Neon-00E599?logo=neon&logoColor=111111)](https://neon.tech/)
+
+**Live application:** [campus-navigation-system-smvitm.netlify.app](https://campus-navigation-system-smvitm.netlify.app) · **API health:** [campus-navigation-system-5bj3.onrender.com/api/health](https://campus-navigation-system-5bj3.onrender.com/api/health) · **Version:** 2.0.0
 
 > **Route integrity:** Directions use published walking-route recordings and connected paths in that verified network. The application does not invent a route when no usable recorded path connects the selected locations.
 
 ## Contents
 
-- [Features](#features)
-- [Route planning and GPS behavior](#route-planning-and-gps-behavior)
+- [Overview](#overview)
+- [Capabilities](#capabilities)
+- [Routing and navigation algorithms](#routing-and-navigation-algorithms)
 - [Architecture and data model](#architecture-and-data-model)
 - [Technology stack](#technology-stack)
-- [Run locally](#run-locally)
-- [Configuration](#configuration)
-- [Commands and tests](#commands-and-tests)
+- [Local setup](#local-setup)
+- [Environment variables](#environment-variables)
+- [Commands, tests, and build](#commands-tests-and-build)
 - [API overview](#api-overview)
 - [Deployment](#deployment)
-- [Scope and limitations](#scope-and-limitations)
+- [Limitations and operational notes](#limitations-and-operational-notes)
 - [Documentation](#documentation)
+- [Project team](#project-team)
+- [License](#license)
 
-## Features
+## Overview
+
+The public application helps students and visitors find campus locations, compare walking routes, and navigate with live GPS feedback. The administration tools let authorized staff maintain location data, record and publish walking paths, review suggestions and reports, and manage accounts.
+
+The system stores locations, route metadata and geometry, waypoints, user accounts, version history, and audit records in PostgreSQL. Public navigation uses active locations and published paths; drafts remain in the admin workflow. Seeded campus locations and traces are demonstration data and should be field-verified before being used for real-world directions.
+
+## Capabilities
 
 ### Find places and plan a route
 
@@ -58,31 +69,31 @@ The production service worker caches the application shell and map tiles as they
 
 Offline mode is read-only: authentication, administration, edits, uploads, issue synchronization, route updates, and server-side rerouting require a network connection. Map tiles are cached only when viewed; the application does not bulk-download the campus map.
 
-## Route planning and GPS behavior
+## Routing and navigation algorithms
 
-### Navigation, from route selection to arrival
+### Navigation lifecycle
 
 The public navigation flow uses the published route geometry as its source of truth:
 
-1. **Choose a start and destination.** A user selects campus locations, or requests a route from their current position. A nearby-building suggestion is not automatically substituted for a manually selected start.
-2. **Load eligible paths.** For building-to-building requests, the client asks `GET /api/routes?from=<id>&to=<id>`. The server returns matching active, published recordings (including reverse traversal only for bidirectional routes) and a graph-computed route when a connected published path exists.
-3. **Choose the path.** Direct recordings are shown as route alternatives. If none are available but the published graph connects the locations, the graph path is presented instead. If neither source yields a valid path, navigation cannot start with a fabricated route.
-4. **Acquire live fixes.** The browser's Geolocation API supplies coordinates, accuracy, heading, speed, and timestamps. GPS requires HTTPS on real devices (localhost is allowed). The app shows GPS quality separately from the selected route.
+1. **Choose a start and destination.** A user selects campus locations or requests a route from their current position. A nearby-building suggestion is not automatically substituted for a manually selected start.
+2. **Load eligible paths.** For building-to-building requests, the client calls `GET /api/routes?from=<id>&to=<id>`. The server returns matching active, published recordings and a graph-computed path when the published network connects the locations. Reverse traversal is allowed only for bidirectional recordings.
+3. **Select the path.** Direct recordings are offered as alternatives. If there is no direct recording but the published graph connects the endpoints, the graph path is shown. If neither source yields a valid path, navigation cannot start with a fabricated route.
+4. **Acquire live fixes.** The browser Geolocation API supplies coordinates, accuracy, heading, speed, and timestamps. GPS requires HTTPS on real devices; localhost is allowed. GPS quality is shown separately from route status.
 5. **Validate and filter each fix.** The navigation filter rejects invalid coordinates, fixes older than **10 seconds**, fixes with reported accuracy worse than **30 metres**, and out-of-order timestamps. Accepted coordinates are converted to a local metric frame and smoothed with a constant-velocity Kalman filter; reported accuracy supplies the measurement-noise estimate.
-6. **Match the fix to the route.** The filtered position is projected onto candidate recorded line segments. The closest plausible segment is selected, with a **5-metre segment-switch margin** to prevent small GPS fluctuations from switching the match. The projected point is only for map matching and progress; it does not replace the device's GPS coordinate or alter the saved route.
-7. **Update guidance and state.** Progress and remaining distance are measured along the recorded geometry. The UI can show the next waypoint, path distance, GPS confidence, off-route status, and arrival status. Optional speech and compass guidance use browser/device capabilities.
+6. **Match the fix to the route.** The filtered position is projected onto recorded line segments. The closest plausible segment is selected, with a **5-metre segment-switch margin** to prevent small GPS fluctuations from switching the match. The projected point supports map matching and progress only; it does not replace the device's GPS coordinate or alter saved route geometry.
+7. **Update guidance and state.** Progress and remaining distance are measured along the recorded geometry. The interface can show the next waypoint, distance, GPS confidence, off-route status, and arrival status. Optional speech and compass guidance use browser/device capabilities.
 
 When navigating from a current GPS position rather than a selected start building, the client must find a recorded route that begins close enough to that position. The graph helper can project the position onto a walking edge and insert a temporary node into a copy of the graph; this does not mutate the shared graph or create new persisted route data. If a distinct verified alternative is found after leaving the selected path, it is offered to the user for confirmation. The active route is never silently replaced.
 
-### Published walking network
+### Walking graph construction
 
 The backend builds a directed weighted graph from active, published route recordings:
 
-1. Consecutive recorded GPS points form walkable directed edges. Their weights are calculated with the **Haversine formula** (distance over the Earth's surface), while the recorded coordinates are retained as the route geometry.
-2. Points within **6 metres** are merged into a graph node so that nearby recordings can connect. Route endpoints and named waypoints associate location IDs with graph nodes.
-3. When a requested location has no exact anchor, the nearest graph node must be within `GRAPH_MAX_SNAP_M` (default **40 metres**). If either endpoint is farther away, the graph route is unavailable; the service does not bridge the gap.
-4. Bidirectional routes contribute edges in both directions. A route marked `one_way` contributes only forward edges.
-5. The backend applies **Dijkstra's shortest-path algorithm**, weighted by metres, to find a minimum-distance path through the connected graph. It reconstructs the ordered edges and geometry for the response.
+1. Consecutive recorded GPS points form walkable directed edges. Their weights use the **Haversine formula** (surface distance), and their coordinates are retained as route geometry.
+2. Points within **6 metres** are merged into a graph node so nearby recordings can connect. Route endpoints and named waypoints associate location IDs with graph nodes.
+3. If an endpoint has no exact graph anchor, its nearest graph node must be within `GRAPH_MAX_SNAP_M` (default **40 metres**). Otherwise, the graph route is unavailable; the service does not bridge the gap.
+4. Bidirectional recordings contribute edges in both directions; `one_way` recordings contribute only forward edges.
+5. **Dijkstra's shortest-path algorithm**, weighted by metres, finds a minimum-distance path through the connected graph. The backend reconstructs the ordered edges and geometry for the response.
 
 The public planner returns direct recorded alternatives and, when available, a graph-computed path. The graph path is used when the published network connects the selected locations but no direct recorded route is available. If there is no usable connection, the API reports that a route is unavailable rather than deriving one from road maps or building coordinates.
 
@@ -90,7 +101,7 @@ The client also contains a **Yen-style K-shortest-path helper** (`kShortestPaths
 
 Gaps between separated GPS recordings are not rendered or treated as traversable edges, and their distance is not included in route totals. The default recording-gap threshold is **15 seconds** (`GPS_GAP_AFTER_MS`); publication requires an administrator to acknowledge detected gaps.
 
-### GPS tracking and arrival
+### GPS filtering, map matching, and arrival
 
 - **Coordinate and distance calculations:** Route-edge lengths and point-to-route distances use the Haversine formula. For local point-to-segment projection and filtering, latitude/longitude is mapped to a campus-scale tangent/equirectangular metric frame.
 - **Position filtering:** The constant-velocity Kalman filter predicts position and velocity between fixes, then updates the estimate using reported GPS accuracy as measurement variance. A sudden implied speed above **4 m/s** is treated as a possible jump; the new position is accepted only after **3 consecutive fixes** agree within a tolerance based on GPS accuracy. Stationary drift is damped.
@@ -101,7 +112,7 @@ Gaps between separated GPS recordings are not rendered or treated as traversable
 
 These are conservative software thresholds, not guarantees of location accuracy. The client thresholds are centralized in `frontend/src/lib/gpsThresholds.js`; server-side route-recording gap and graph-snap settings are described in [`backend/.env.example`](backend/.env.example).
 
-### Building coordinates and field surveys
+### Building detection and field surveys
 
 When verified building-boundary geometry is available, the client uses a **ray-casting point-in-polygon test** to check whether a fix lies inside the supplied boundary. Otherwise, nearest-location results are approximate proximity suggestions computed by Haversine distance. Low-quality or stale fixes, ambiguous nearby candidates, and locations farther than **80 metres** are not treated as a building suggestion. A candidate switch requires **3 consistent fixes** and sufficient distance improvement. A suggestion does not silently change the selected navigation start.
 
@@ -134,6 +145,8 @@ Important integrity controls include:
 - Route point batches are idempotent by sequence number, allowing safe retry of a recording upload.
 - Public planning reads active locations and published route geometry; draft routes remain in the admin workflow.
 
+### Technology stack
+
 | Area | Implementation |
 | --- | --- |
 | Frontend | React 18, Vite, React Router |
@@ -146,9 +159,9 @@ Important integrity controls include:
 | Testing | Node.js built-in test runner; PostGIS-backed integration tests |
 | Hosting | Netlify frontend, Render API, Neon database |
 
-## Run locally
+## Local setup
 
-### Requirements
+### Prerequisites
 
 - Node.js **18 or newer** and npm
 - PostgreSQL with PostGIS, or Docker Compose
@@ -194,7 +207,7 @@ Open [http://localhost:5173](http://localhost:5173). The Vite development server
 
 The complete environment-variable reference is in [`backend/.env.example`](backend/.env.example). For local setup, GPS testing, and troubleshooting, see [`RUNNING.md`](RUNNING.md).
 
-## Configuration
+## Environment variables
 
 The backend loads configuration from `backend/.env` during local development. At minimum, configure a PostGIS-enabled database and a private JWT secret. Production deployments should also use HTTPS, set secure cookies, allow only trusted frontend origins, and keep credentials in the hosting provider's secret manager.
 
@@ -215,7 +228,7 @@ The backend loads configuration from `backend/.env` during local development. At
 
 Other supported settings, including upload limits, duplicate-location radius, API port, and rate limits, are listed in [`backend/.env.example`](backend/.env.example). The frontend can be configured with `VITE_API_URL` when it needs to call an API on a different origin; the default local Vite configuration proxies `/api` and `/uploads`.
 
-## Commands and tests
+## Commands, tests, and build
 
 Run these commands from the repository root:
 
@@ -260,7 +273,7 @@ Production requires a PostgreSQL database with PostGIS, a strong `JWT_SECRET`, H
 
 For a production deployment, set `DATABASE_URL`, `DATABASE_SSL=true` when required by the database provider, `COOKIE_SECURE=true`, and the correct `CORS_ORIGINS`, `PUBLIC_BASE_URL`, and `FRONTEND_URL`. The Render configuration runs the migration as part of service startup. The migration provisions a Super Admin only when appropriate credentials are supplied and no Super Admin already exists; it does not overwrite existing accounts. Configure durable image storage before relying on uploaded images in production.
 
-## Scope and limitations
+## Limitations and operational notes
 
 - Navigation supports outdoor, building-to-building directions; indoor positioning and room-level navigation are not implemented.
 - Seeded location coordinates and route traces are approximate demonstration data. Verify and refine them through on-campus field recording before relying on them for directions.
