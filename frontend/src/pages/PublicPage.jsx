@@ -1656,19 +1656,18 @@ export default function PublicPage() {
           tipMin ? (
             <button
               type="button"
-              className="first-tip-card"
-              style={{ position:'fixed', left: 12, bottom: 96, padding: '3px 8px', borderRadius: 999, fontSize: 11, lineHeight: 1, background:'rgba(255,255,255,0.96)', zIndex: 720, boxShadow:'0 1px 6px rgba(0,0,0,.10)', border:'1px solid #dbe5f3', width: 'auto', display: 'inline-flex', alignItems: 'center' }}
+              className="first-tip-card first-tip-card--minimized"
               onClick={() => setTipMin(false)}
               aria-label="Show tip"
             >
               Tip
             </button>
           ) : (
-            <div className="first-tip-card" style={{ position:'fixed', left: 12, bottom: 96, padding: '10px 12px', borderRadius: 14, fontSize: 13, display:'flex', alignItems:'flex-start', justifyContent:'space-between', gap:10, background:'rgba(255,255,255,0.97)', zIndex: 720, boxShadow:'0 4px 14px rgba(0,0,0,.12)', backdropFilter:'blur(6px)', flexWrap:'wrap', maxWidth: 'min(360px, calc(100vw - 24px))' }}>
-              <div style={{ minWidth: 0 }}>
+            <div className="first-tip-card first-tip-card--expanded">
+              <div className="first-tip-content">
                 <strong>Tip:</strong> Search a destination or use Start navigation.
               </div>
-              <div className="first-tip-actions" style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+              <div className="first-tip-actions">
                 <button type="button" className="link" onClick={() => setTipMin(true)}>Minimize</button>
                 <button type="button" className="link" onClick={() => { try { localStorage.setItem('campus-nav-first-tip', '1'); } catch {} setFirstTip(false); }}>Dismiss</button>
               </div>
