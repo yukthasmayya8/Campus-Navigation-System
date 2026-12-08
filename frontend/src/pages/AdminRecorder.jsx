@@ -199,12 +199,25 @@ export default function AdminRecorder() {
       : 'Recording stopped. Review the path and save or publish.');
   }
 
-  function addWaypoint() {
+  async function addWaypoint() {
     if (!wpPick) return;
     const id = Number(wpPick);
-    if (!waypoints.includes(id)) setWaypoints([...waypoints, id]);
+    const nextWaypoints = waypoints.includes(id) ? waypoints : [...waypoints, id];
+    setWaypoints(nextWaypoints);
     setWpPick('');
+    if (draft.routeId) await persistWaypoints(nextWaypoints);
   }
+  async function persistWaypoints(nextWaypoints) {
+    if (!draft.routeId) return;
+    try {
+      const updated = await updateRoute(draft.routeId, { expectedVersion: draft.version, ...metadata(), waypointLocationIds: nextWaypoints });
+      setDraft((d) => ({ ...d, version: updated.versionNumber }));
+    } catch (e) {
+      // Non-fatal: local waypoint list is kept; user can Save/Publish to retry.
+      setErr(`Landmark marked locally, but saving waypoint to draft failed: ${errorMessage(e)}`);
+    }
+  }
+
   async function addLandmarkHere() {
     if (!newLandmark.trim()) return;
     const last = rec.points.length ? rec.points[rec.points.length - 1] : null;
@@ -220,20 +233,27 @@ export default function AdminRecorder() {
         confirmNearby: true,
       });
       const id = created.locationId;
-      if (!waypoints.includes(id)) setWaypoints([...waypoints, id]);
+      const nextWaypoints = waypoints.includes(id) ? waypoints : [...waypoints, id];
+      setWaypoints(nextWaypoints);
       setLocations((prev) => [...prev, { locationId: id, name: newLandmark.trim(), status: 'active', latitude: last.latitude, longitude: last.longitude, versionNumber: created.versionNumber || 1 }]);
-      setMsg(`Landmark “${newLandmark.trim()}” added at your current position and marked as a waypoint.`);
+      await persistWaypoints(nextWaypoints);
+      setMsg(`Landmark “${newLandmark.trim()}” saved at your current position and added as a route waypoint. Save/Publish the route when finished.`);
       setNewLandmark('');
     } catch (ex) { setErr(errorMessage(ex)); } finally { setLandmarkBusy(false); }
   }
 
-  const removeWaypoint = (id) => setWaypoints(waypoints.filter((w) => w !== id));
-  const moveWaypoint = (index, delta) => {
+  const removeWaypoint = async (id) => {
+    const next = waypoints.filter((w) => w !== id);
+    setWaypoints(next);
+    if (draft.routeId) await persistWaypoints(next);
+  };
+  const moveWaypoint = async (index, delta) => {
     const next = [...waypoints];
     const target = index + delta;
     if (target < 0 || target >= next.length) return;
     [next[index], next[target]] = [next[target], next[index]];
     setWaypoints(next);
+    if (draft.routeId) await persistWaypoints(next);
   };
 
   async function save(publish) {

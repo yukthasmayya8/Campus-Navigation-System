@@ -11,6 +11,8 @@ import { queueIssue, listPendingIssues, markIssueSynced, makeClientReportId } fr
 import { PathTracker } from '../lib/tracker.js';
 import { formatDistance, formatWalkTime, splitAtTimeGaps, haversine, GAP_AFTER_MS } from '../lib/geo.js';
 import { findRecordedRouteFromPosition } from '../lib/recordedRoutes.js';
+import { pickNavigationRoute } from '../lib/routeLogic.js';
+import { buildManeuvers, getNavigationCue, formatTurnDistance } from '../lib/navigation.js';
 import { chooseHeading } from '../lib/positionFilter.js';
 import { isDebugEnabled } from '../lib/gpsDiagnostics.js';
 import { resolveBuilding, trackBuilding, navigationSource, formatBuildingStatus } from '../lib/buildingDetection.js';
@@ -19,7 +21,7 @@ import { useLocationCapture } from '../hooks/useLocationCapture.js';
 import { useWakeLock } from '../hooks/useWakeLock.js';
 import { useCompass } from '../hooks/useCompass.js';
 import { backgroundHint, wakeLockHint } from '../lib/platform.js';
-import { speakPhrase, stopSpeech, readVoicePreference, writeVoicePreference, speechSupported } from '../lib/speech.js';
+import { speakPhrase, speakText, stopSpeech, readVoicePreference, writeVoicePreference, speechSupported } from '../lib/speech.js';
 import RouteFacts from '../components/RouteFacts.jsx';
 
 const ARRIVAL_M = 15;
@@ -117,6 +119,7 @@ export default function PublicPage() {
   const [followMe, setFollowMe] = useState(true);
   const [reroute, setReroute] = useState(null);
   const [recenterNonce, setRecenterNonce] = useState(0);
+  const [fitNonce, setFitNonce] = useState(0);
   const rerouteCooldown = useRef(0);
   const uiPendingRef = useRef(null);
   const uiLastAtRef = useRef(0);
@@ -140,7 +143,7 @@ export default function PublicPage() {
   const wake = useWakeLock(navigating);
   const compass = useCompass(navigating);
   const shareInitRef = useRef(false);
-  const spokenRef = useRef({ arrived: false, offPath: false });
+  const spokenRef = useRef({ arrived: false, offPath: false, lastTurnKey: '' });
 
   // Persist the spoken-guidance preference and stop speech when it is disabled.
   useEffect(() => {
@@ -161,6 +164,39 @@ export default function PublicPage() {
     }
     if (!navInfo?.offPath) spokenRef.current.offPath = false;
   }, [navInfo, navigating, voicePref]);
+
+  // Turn-by-turn voice cue from actual route geometry (no invented routing).
+  useEffect(() => {
+    if (!navigating || !voicePref.enabled || !navCue?.next) return;
+    const next = navCue.next;
+    const d = navCue.distanceToNext;
+    const turnLabel = (type, lang) => {
+      const en = { straight:'Continue straight', slight_right:'Bear right', slight_left:'Bear left', right:'Turn right', left:'Turn left', sharp_right:'Turn sharply right', sharp_left:'Turn sharply left', arrive:'Arrive at destination', start:'Head toward the route' };
+      const kn = { straight:'ನೇರವಾಗಿ ಮುಂದುವರಿಯಿರಿ', slight_right:'ಸ್ವಲ್ಪ ಬಲಕ್ಕೆ ಹೋಗಿ', slight_left:'ಸ್ವಲ್ಪ ಎಡಕ್ಕೆ ಹೋಗಿ', right:'ಬಲಕ್ಕೆ ತಿರುಗಿ', left:'ಎಡಕ್ಕೆ ತಿರುಗಿ', sharp_right:'ತೀವ್ರವಾಗಿ ಬಲಕ್ಕೆ ತಿರುಗಿ', sharp_left:'ತೀವ್ರವಾಗಿ ಎಡಕ್ಕೆ ತಿರುಗಿ', arrive:'ಗಮ್ಯಸ್ಥಾನಕ್ಕೆ ತಲುಪಿದ್ದೀರಿ', start:'ಮಾರ್ಗದ ಕಡೆಗೆ ಹೋಗಿ' };
+      return (lang === 'kn' ? kn : en)[type] || en[type] || 'Continue';
+    };
+    let key = '';
+    let text = '';
+    if (next.type === 'arrive') {
+      if (d <= 25 && !navInfo?.arrived) {
+        key = `arrive-near-${selected?.routeId || ''}`;
+        text = voicePref.lang === 'kn' ? 'ನೀವು ಗಮ್ಯಸ್ಥಾನಕ್ಕೆ ಹತ್ತಿರದಲ್ಲಿದ್ದೀರಿ.' : 'You are near your destination.';
+      }
+    } else if (next.type !== 'start' && next.type !== 'straight') {
+      const label = turnLabel(next.type, voicePref.lang);
+      if (d <= 60 && d > 20) {
+        key = `soon-${next.type}-${Math.round(next.at)}`;
+        text = voicePref.lang === 'kn' ? `${Math.round(d)} ಮೀಟರ್ ನಂತರ, ${label}.` : `In ${Math.round(d)} meters, ${label.toLowerCase()}.`;
+      } else if (d <= 20) {
+        key = `now-${next.type}-${Math.round(next.at)}`;
+        text = voicePref.lang === 'kn' ? `ಈಗ ${label}.` : `${label} now.`;
+      }
+    }
+    if (key && key !== spokenRef.current.lastTurnKey) {
+      spokenRef.current.lastTurnKey = key;
+      speakText(text, voicePref.lang, { interrupt: false });
+    }
+  }, [navigating, voicePref, navCue, navInfo?.arrived, selected?.routeId]);
 
   useEffect(() => {
     me().then((data) => {
@@ -523,12 +559,26 @@ export default function PublicPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigating]);
 
-  function startNav(route = selectedRef.current) {
-    if (!route) return;
-    setGpsNote('');
-    if (!('geolocation' in navigator) || !secureContextAllowed()) {
-      setGpsNote('Live GPS needs a modern browser over HTTPS (or localhost). You can still follow the route on the map.');
+  function startNav(routeArg) {
+    let route = pickNavigationRoute(routeArg, selectedRef.current) || pickNavigationRoute(selected, null);
+    // Defensive: some graph/legacy payloads use geometry instead of points.
+    if (!route && routeArg && typeof routeArg === 'object' && Array.isArray(routeArg.geometry) && routeArg.geometry.length > 0) {
+      route = { ...routeArg, points: routeArg.geometry };
+    }
+    if (!route && selected && typeof selected === 'object' && Array.isArray(selected.geometry) && selected.geometry.length > 0) {
+      route = { ...selected, points: selected.geometry };
+    }
+    if (!route) {
+      const dbg = selectedRef.current || selected || routeArg;
+      const pts = Array.isArray(dbg?.points) ? dbg.points.length : (dbg?.points ? 'invalid' : 0);
+      const geom = Array.isArray(dbg?.geometry) ? dbg.geometry.length : 0;
+      setNotice(`No walkable route geometry is available for this route. (debug: route=${dbg?.routeId ?? dbg?.routeName ?? 'none'}, points=${pts}, geometry=${geom})`);
       return;
+    }
+    setGpsNote('');
+    const canUseLiveGps = ('geolocation' in navigator) && secureContextAllowed();
+    if (!canUseLiveGps) {
+      setGpsNote('Live GPS needs a modern browser over HTTPS (or localhost). You can still follow the route on the map.');
     }
     const segments = route.segments?.length ? route.segments : splitAtTimeGaps(route.points || []);
     const destLoc = destSelRef.current?.loc
@@ -547,15 +597,16 @@ export default function PublicPage() {
     setNavInfo(null);
     setFilteredGps(null);
     setReroute(null);
-    spokenRef.current = { arrived: false, offPath: false };
+    spokenRef.current = { arrived: false, offPath: false, lastTurnKey: '' };
     if (voicePref.enabled) speakPhrase('start', voicePref.lang);
     rerouteCooldown.current = 0;
     setNavigating(true);
     navigatingRef.current = true;
     setFollowMe(true);
-    setSheet('peek');
+    setFitNonce((n) => n + 1);
+    setSheet('half');
     wake.acquire();
-    startWatch();
+    if (canUseLiveGps) startWatch();
   }
 
   function stopNav() {
@@ -802,6 +853,12 @@ export default function PublicPage() {
       }
 
       setRoutes(displayedRoutes);
+      if (displayedRoutes.length > 0) {
+        const first = displayedRoutes[0];
+        setSelected(first);
+        selectedRef.current = first;
+        setRouteSourceLabel(startSel?.label || first.sourceLabel || '');
+      }
       try {
         const url = new URL(window.location.href);
         url.searchParams.set('from', String(startSel.id));
@@ -857,6 +914,20 @@ export default function PublicPage() {
   const sameChoice = startSel && destSel && String(startSel.id) === String(destSel.id);
   const canFind = startSel && destSel && !sameChoice && !busy;
   const selectedHasGap = selected ? splitAtTimeGaps(selected.points || []).length > 1 : false;
+  const navManeuvers = useMemo(() => buildManeuvers(selected?.points || []), [selected?.routeId, selected?.points?.length]);
+  const navCue = useMemo(() => {
+    if (!navigating || !selected) return null;
+    const total = selected.distanceMeters || pathLength(selected.points || []) || 0;
+    const remaining = navInfo?.remainingMeters ?? total;
+    return getNavigationCue(navManeuvers, total, remaining);
+  }, [navigating, selected, navManeuvers, navInfo?.remainingMeters]);
+  const remainingRoute = useMemo(() => {
+    if (!navigating || !selected || !navInfo?.projected || !Array.isArray(selected.points) || selected.points.length < 2) return null;
+    const idx = Math.max(0, Math.min((selected.points.length - 2), navInfo.segment ?? navInfo.pointIndex ?? 0));
+    const rest = selected.points.slice(idx + 1).map((p) => ({ latitude: p.latitude, longitude: p.longitude }));
+    const pts = [navInfo.projected, ...rest];
+    return pts.length >= 2 ? { ...selected, points: pts, segments: null } : null;
+  }, [navigating, selected, navInfo?.projected, navInfo?.segment, navInfo?.pointIndex]);
   const destLoc = destSel?.loc || locations.find((l) => l.locationId === destSel?.id);
   const upcomingWaypoints = (() => {
     if (!selected || !navInfo) return [];
@@ -1447,7 +1518,7 @@ export default function PublicPage() {
                     This recorded route has a GPS gap. The line is intentionally broken there — follow the visible path on site.
                   </div>
                 )}
-                <button type="button" className="primary" onClick={startNav}>Start navigation</button>
+                <button type="button" className="primary" onClick={() => startNav()}>Start navigation</button>
                 {gpsNote && <div className="alert warn">{gpsNote}</div>}
                 <button type="button" onClick={() => { stopNav(); setSelected(null); }}>Choose another route</button>
               </>
@@ -1469,6 +1540,23 @@ export default function PublicPage() {
             ) : (
               <>
                 <div className="nav-panel">
+                  {navCue?.next && (
+                    <div className="route-card" style={{ padding: 12, marginBottom: 8, background: '#f8fbff' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <div style={{ fontSize: 28, lineHeight: 1, minWidth: 32, textAlign: 'center' }} aria-hidden="true">{navCue.next.icon || '↑'}</div>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ fontWeight: 700, fontSize: 16 }}>
+                            {navCue.next.label || ({straight:'Continue along the recorded route',slight_right:'Bear right',slight_left:'Bear left',right:'Turn right',left:'Turn left',sharp_right:'Turn sharply right',sharp_left:'Turn sharply left',arrive:'Arrive at destination',start:'Head toward the route'})[navCue.next.type] || 'Continue along the recorded route'}
+                          </div>
+                          <div className="muted" style={{ fontSize: 12 }}>
+                            {navCue.next.type === 'arrive'
+                              ? `To ${destSel?.label || 'destination'}`
+                              : `${formatTurnDistance(navCue.distanceToNext)} (${formatDistance(navCue.distanceToNext)})`}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   <div className="nav-stats">
                     <div className="nav-stat">
                       <div className="nav-stat-value">{navInfo ? `${formatDistance(navInfo.remainingMeters)} · ${formatWalkTime(navInfo.remainingMeters)}` : '—'}</div>
@@ -1478,6 +1566,10 @@ export default function PublicPage() {
                       <div className="nav-stat-value">{navInfo ? formatDistance(navInfo.distanceFromPath) : '—'}</div>
                       <div className="nav-stat-label">From path</div>
                     </div>
+                  </div>
+                  <div className="nav-next" style={{ justifyContent: 'space-between' }}>
+                    <span><strong>Destination</strong></span>
+                    <span>{destSel?.label || destLoc?.name || '—'}</span>
                   </div>
                   <div className="nav-next" style={{ justifyContent: 'space-between' }}>
                     <span><strong>Route total</strong></span>
@@ -1635,6 +1727,7 @@ export default function PublicPage() {
         <MapView
           locations={locations}
           route={selected}
+          remainingRoute={navigating ? remainingRoute : null}
           userPosition={rawGps}
           projectedPosition={navigating && navInfo?.projected ? navInfo.projected : null}
           startId={startSel?.id || null}
@@ -1642,6 +1735,7 @@ export default function PublicPage() {
           followMe={followMe}
           heading={navigating ? headingInfo.heading : null}
           recenterNonce={recenterNonce}
+          fitNonce={fitNonce}
           onFollowMeChange={setFollowMe}
           onLocateMe={useMyLocation}
           onSelectLocation={(l) => { setDetailsId(l.locationId); setLanded(true); setSheet('half'); }}

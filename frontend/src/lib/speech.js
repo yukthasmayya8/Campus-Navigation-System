@@ -38,10 +38,15 @@ export function speakPhrase(key, lang = 'en', options = {}) {
   const table = PHRASES[lang] || PHRASES.en;
   const text = table[key];
   if (!text) return false;
+  return speakText(text, lang, options);
+}
+
+export function speakText(text, lang = 'en', options = {}) {
+  if (!speechSupported() || !text) return false;
   try {
     const win = globalThis.window;
     if (options.interrupt !== false) win.speechSynthesis.cancel();
-    const utterance = new win.SpeechSynthesisUtterance(text);
+    const utterance = new win.SpeechSynthesisUtterance(String(text));
     utterance.lang = SPEECH_LANGS[lang] || SPEECH_LANGS.en;
     utterance.rate = options.rate || 0.95;
     utterance.volume = options.volume ?? 1;

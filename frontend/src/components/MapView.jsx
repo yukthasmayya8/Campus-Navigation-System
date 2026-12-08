@@ -61,8 +61,8 @@ function routeParts(route) {
  *   mapType: 'standard' | 'satellite' (controlled), onMapTypeChange
  */
 export default function MapView({
-  locations = [], route = null, userPosition = null, projectedPosition = null, startId, destinationId,
-  fit = true, followMe = false, heading = null, recenterNonce = 0, onFollowMeChange,
+  locations = [], route = null, remainingRoute = null, userPosition = null, projectedPosition = null, startId, destinationId,
+  fit = true, followMe = false, heading = null, recenterNonce = 0, fitNonce = 0, onFollowMeChange,
   onSelectLocation, onLocateMe, height, className = '',
   mapType: mapTypeProp, onMapTypeChange, defaultMapType, showMyLocation = true,
 }) {
@@ -195,14 +195,23 @@ export default function MapView({
     // Drone view shows the plain campus photo; routes/points are omitted there.
     if (mapType === 'drone') return;
 
+    const drawParts = (r, style) => {
+      routeParts(r).forEach((part) => {
+        if (part.length < 2) return;
+        const latlngs = part.map((p) => [p.latitude, p.longitude]);
+        L.polyline(latlngs, { color: '#000', weight: style.outerW, opacity: style.outerO, lineCap: 'round', lineJoin: 'round' }).addTo(g);
+        L.polyline(latlngs, { color: style.color, weight: style.innerW, opacity: style.innerO, lineCap: 'round', lineJoin: 'round' }).addTo(g);
+        L.polyline(latlngs, { color: '#fff', weight: style.dashW, opacity: style.dashO, dashArray: '1 16', dashOffset: '8' }).addTo(g);
+      });
+    };
+
     const parts = routeParts(route);
-    parts.forEach((part) => {
-      if (part.length < 2) return;
-      const latlngs = part.map((p) => [p.latitude, p.longitude]);
-      L.polyline(latlngs, { color: '#000', weight: 12, opacity: 0.22, lineCap: 'round', lineJoin: 'round' }).addTo(g);
-      L.polyline(latlngs, { color: '#0b57d0', weight: 8, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(g);
-      L.polyline(latlngs, { color: '#fff', weight: 3, opacity: 0.75, dashArray: '1 16', dashOffset: '8' }).addTo(g);
-    });
+    if (remainingRoute) {
+      drawParts(route, { color: '#9aa0a6', outerW: 10, outerO: 0.12, innerW: 6, innerO: 0.45, dashW: 2, dashO: 0.35 });
+      drawParts(remainingRoute, { color: '#0b57d0', outerW: 12, outerO: 0.22, innerW: 8, innerO: 1, dashW: 3, dashO: 0.75 });
+    } else {
+      drawParts(route, { color: '#0b57d0', outerW: 12, outerO: 0.22, innerW: 8, innerO: 1, dashW: 3, dashO: 0.75 });
+    }
     if (parts.length > 1) {
       parts.slice(0, -1).forEach((part) => {
         const end = part[part.length - 1];
@@ -215,14 +224,14 @@ export default function MapView({
       if (loc) L.circleMarker([loc.latitude, loc.longitude], { radius: 8, color: '#fff', weight: 2, fillColor: '#9334e6', fillOpacity: 1 }).bindTooltip(w.name || loc.name, { direction: 'top' }).addTo(g);
     });
 
-    const routeKey = route ? `${route.routeId}:${(route.points || []).length}:${parts.length}` : '';
+    const routeKey = route ? `${route.routeId}:${(route.points || []).length}:${parts.length}:${fitNonce}` : '';
     if (route && fit && parts.length && fittedRoute.current !== routeKey) {
       fittedRoute.current = routeKey;
       const all = parts.flat();
       try { map.current.fitBounds(L.latLngBounds(all.map((p) => [p.latitude, p.longitude])).pad(0.2), { maxZoom: 18 }); } catch { /* ignore */ }
     }
     if (!route) fittedRoute.current = '';
-  }, [ready, route, fit, locations, mapType]);
+  }, [ready, route, remainingRoute, fit, locations, mapType, fitNonce]);
 
   /* Device GPS marker: always the actual fix, never a building coordinate or snapped point. */
   useEffect(() => {

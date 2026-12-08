@@ -159,6 +159,19 @@ PostgreSQL + PostGIS
 
 The frontend is a Vite-built React single-page application; Leaflet renders maps and recorded path geometry. The shared frontend API client sends credentials with requests, normalizes API errors, and provides offline fallbacks for public reads. The Express API validates requests, enforces roles, and performs database operations. PostgreSQL is the system of record. PostGIS supports geography queries and spatial indexes; `pg_trgm` supports indexed text similarity search. Database setup is managed by the repeatable schema migration in `backend/db/schema.sql`.
 
+### Recent updates (this branch)
+
+- **Live navigation route fix**: Fixed a Start Navigation click-handler bug that passed the click event as the route object, which could clear the selected route and show “No walkable route geometry is available for this route”. Navigation now resolves the real selected route and keeps its geometry through preview → navigation → tracker → map.
+- **Turn-by-turn guidance (geometry-based)**: Navigation now shows next-instruction cues (continue/turn/arrive), distance to next turn, destination, remaining distance/ETA, and GPS status. Turn cues are computed from actual route geometry and spoken in English/Kannada (device speech support required).
+- **Route visibility during navigation**: The selected route remains visible during navigation; the remaining route is highlighted while the travelled portion is faded. The map fits to the route when navigation starts.
+- **Route selection UX**: First available route is auto-selected after route lookup so the route line is visible immediately; Start Navigation opens the guidance panel.
+- **Offline fallback hardening**: Public route/location lookups fall back to cached IndexedDB snapshot data when offline; graph/route fallback shapes are handled more defensively.
+- **Admin recorder waypoint persistence**: Landmarks added during recording are saved as locations and persisted as route waypoints on the draft route (publish still required for public/graph routing).
+- **Location issue reporting**: Public users can submit location/GPS issue reports (queued offline when needed); admins can triage reports in the dashboard.
+- **Mobile/UI polish**: Map controls/layout adjusted for small screens; Netlify injected badge is hidden defensively to avoid obstructing map UI.
+
+---
+
 ### Data model
 
 | Entity | Stored data and purpose |

@@ -6,9 +6,25 @@ export function reverseRoute(r) {
     points: renum(r.points || []), waypoints: renum(r.waypoints || []), reversed: true };
 }
 const rank = (v, want) => (v === want ? 0 : 1);
+const turnCount = (r) => {
+  const pts = Array.isArray(r?.points) ? r.points : [];
+  if (pts.length < 3) return 0;
+  let turns = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+    if (![a,b,c].every((p) => p && Number.isFinite(p.latitude) && Number.isFinite(p.longitude))) continue;
+    const d1 = ((Math.atan2((b.longitude-a.longitude)*Math.cos((a.latitude*Math.PI)/180), b.latitude-a.latitude) * 180/Math.PI)+360)%360;
+    const d2 = ((Math.atan2((c.longitude-b.longitude)*Math.cos((b.latitude*Math.PI)/180), c.latitude-b.latitude) * 180/Math.PI)+360)%360;
+    let delta = ((d2 - d1 + 540) % 360) - 180;
+    if (Math.abs(delta) >= 35) turns++;
+  }
+  return turns;
+};
+const num = (v) => (Number.isFinite(v) ? v : Infinity);
 export const compareRoutes = (a, b) =>
   rank(a.hasStairs, false) - rank(b.hasStairs, false) || rank(a.hasRamp, true) - rank(b.hasRamp, true) ||
-  rank(a.isCovered, true) - rank(b.isCovered, true) || a.routeId - b.routeId;
+  rank(a.isCovered, true) - rank(b.isCovered, true) || (num(a.distanceMeters) - num(b.distanceMeters)) ||
+  (turnCount(a) - turnCount(b)) || ((Number(a.routeId) || 0) - (Number(b.routeId) || 0));
 
 const sameId = (a, b) => String(a) === String(b);
 
@@ -132,6 +148,29 @@ export function pathGeometryFromResult(graph, result) {
     }
   }
   return pts;
+}
+
+/**
+ * Resolve the route object to use for navigation.
+ * Guards against click/event handlers accidentally passing a DOM event as the route.
+ * Returns null when no usable route geometry is available.
+ */
+export function pickNavigationRoute(routeArg, fallback) {
+  const isRoute = (v) => v && typeof v === 'object' && !v.nativeEvent && Array.isArray(v.points) && v.points.length > 0;
+  const fromGeometry = (v) => {
+    if (!v || typeof v !== 'object' || v.nativeEvent) return null;
+    if (Array.isArray(v.geometry) && v.geometry.length > 0) return { ...v, points: v.geometry };
+    return null;
+  };
+  if (isRoute(routeArg)) return routeArg;
+  if (isRoute(fallback)) return fallback;
+  const g1 = fromGeometry(routeArg); if (g1 && g1.points.length > 0) return g1;
+  const g2 = fromGeometry(fallback); if (g2 && g2.points.length > 0) return g2;
+  // Accept a fallback that has segments even if points are missing (defensive)
+  const hasSegments = (v) => v && typeof v === 'object' && !v.nativeEvent && Array.isArray(v.segments) && v.segments.some((s) => Array.isArray(s) && s.length > 0);
+  if (hasSegments(routeArg)) return { ...routeArg, points: routeArg.points || routeArg.segments.flat() };
+  if (hasSegments(fallback)) return { ...fallback, points: fallback.points || fallback.segments.flat() };
+  return null;
 }
 
 /**
