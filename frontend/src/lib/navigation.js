@@ -90,9 +90,15 @@ export function getNavigationCue(maneuvers = [], totalDistance = 0, remainingMet
     if (maneuvers[i].at > traveled - 5) { nextIdx = i; break; }
   }
   if (nextIdx === -1) nextIdx = maneuvers.length - 1;
-  const next = maneuvers[nextIdx];
+  let next = maneuvers[nextIdx];
   const current = maneuvers[currentIdx];
-  const distanceToNext = Math.max(0, next.at - traveled);
+  let distanceToNext = Math.max(0, next.at - traveled);
+
+  // On long straight routes with no intermediate turns, show a continue cue until near destination.
+  if (next.type === 'arrive' && distanceToNext > 25) {
+    next = { ...next, type: 'straight', label: 'Continue along the recorded route', icon: '↑' };
+  }
+
   return { current, next, distanceToNext, traveled, totalDistance };
 }
 

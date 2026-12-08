@@ -118,6 +118,7 @@ export default function PublicPage() {
   const [followMe, setFollowMe] = useState(true);
   const [reroute, setReroute] = useState(null);
   const [recenterNonce, setRecenterNonce] = useState(0);
+  const [fitNonce, setFitNonce] = useState(0);
   const rerouteCooldown = useRef(0);
   const uiPendingRef = useRef(null);
   const uiLastAtRef = useRef(0);
@@ -558,15 +559,25 @@ export default function PublicPage() {
   }, [navigating]);
 
   function startNav(routeArg) {
-    const route = pickNavigationRoute(routeArg, selectedRef.current);
+    let route = pickNavigationRoute(routeArg, selectedRef.current) || pickNavigationRoute(selected, null);
+    // Defensive: some graph/legacy payloads use geometry instead of points.
+    if (!route && routeArg && typeof routeArg === 'object' && Array.isArray(routeArg.geometry) && routeArg.geometry.length > 0) {
+      route = { ...routeArg, points: routeArg.geometry };
+    }
+    if (!route && selected && typeof selected === 'object' && Array.isArray(selected.geometry) && selected.geometry.length > 0) {
+      route = { ...selected, points: selected.geometry };
+    }
     if (!route) {
-      setNotice('No walkable route geometry is available for this route.');
+      const dbg = selectedRef.current || selected || routeArg;
+      const pts = Array.isArray(dbg?.points) ? dbg.points.length : (dbg?.points ? 'invalid' : 0);
+      const geom = Array.isArray(dbg?.geometry) ? dbg.geometry.length : 0;
+      setNotice(`No walkable route geometry is available for this route. (debug: route=${dbg?.routeId ?? dbg?.routeName ?? 'none'}, points=${pts}, geometry=${geom})`);
       return;
     }
     setGpsNote('');
-    if (!('geolocation' in navigator) || !secureContextAllowed()) {
+    const canUseLiveGps = ('geolocation' in navigator) && secureContextAllowed();
+    if (!canUseLiveGps) {
       setGpsNote('Live GPS needs a modern browser over HTTPS (or localhost). You can still follow the route on the map.');
-      return;
     }
     const segments = route.segments?.length ? route.segments : splitAtTimeGaps(route.points || []);
     const destLoc = destSelRef.current?.loc
@@ -591,9 +602,10 @@ export default function PublicPage() {
     setNavigating(true);
     navigatingRef.current = true;
     setFollowMe(true);
-    setSheet('peek');
+    setFitNonce((n) => n + 1);
+    setSheet('half');
     wake.acquire();
-    startWatch();
+    if (canUseLiveGps) startWatch();
   }
 
   function stopNav() {
@@ -840,6 +852,12 @@ export default function PublicPage() {
       }
 
       setRoutes(displayedRoutes);
+      if (displayedRoutes.length > 0) {
+        const first = displayedRoutes[0];
+        setSelected(first);
+        selectedRef.current = first;
+        setRouteSourceLabel(startSel?.label || first.sourceLabel || '');
+      }
       try {
         const url = new URL(window.location.href);
         url.searchParams.set('from', String(startSel.id));
@@ -1527,7 +1545,7 @@ export default function PublicPage() {
                         <div style={{ fontSize: 28, lineHeight: 1, minWidth: 32, textAlign: 'center' }} aria-hidden="true">{navCue.next.icon || '↑'}</div>
                         <div style={{ flex: 1 }}>
                           <div style={{ fontWeight: 700, fontSize: 16 }}>
-                            {({straight:'Continue straight',slight_right:'Bear right',slight_left:'Bear left',right:'Turn right',left:'Turn left',sharp_right:'Turn sharply right',sharp_left:'Turn sharply left',arrive:'Arrive at destination',start:'Head toward the route'})[navCue.next.type] || navCue.next.label}
+                            {navCue.next.label || ({straight:'Continue along the recorded route',slight_right:'Bear right',slight_left:'Bear left',right:'Turn right',left:'Turn left',sharp_right:'Turn sharply right',sharp_left:'Turn sharply left',arrive:'Arrive at destination',start:'Head toward the route'})[navCue.next.type] || 'Continue along the recorded route'}
                           </div>
                           <div className="muted" style={{ fontSize: 12 }}>
                             {navCue.next.type === 'arrive'
@@ -1716,6 +1734,7 @@ export default function PublicPage() {
           followMe={followMe}
           heading={navigating ? headingInfo.heading : null}
           recenterNonce={recenterNonce}
+          fitNonce={fitNonce}
           onFollowMeChange={setFollowMe}
           onLocateMe={useMyLocation}
           onSelectLocation={(l) => { setDetailsId(l.locationId); setLanded(true); setSheet('half'); }}

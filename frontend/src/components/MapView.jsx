@@ -62,7 +62,7 @@ function routeParts(route) {
  */
 export default function MapView({
   locations = [], route = null, remainingRoute = null, userPosition = null, projectedPosition = null, startId, destinationId,
-  fit = true, followMe = false, heading = null, recenterNonce = 0, onFollowMeChange,
+  fit = true, followMe = false, heading = null, recenterNonce = 0, fitNonce = 0, onFollowMeChange,
   onSelectLocation, onLocateMe, height, className = '',
   mapType: mapTypeProp, onMapTypeChange, defaultMapType, showMyLocation = true,
 }) {
@@ -224,14 +224,14 @@ export default function MapView({
       if (loc) L.circleMarker([loc.latitude, loc.longitude], { radius: 8, color: '#fff', weight: 2, fillColor: '#9334e6', fillOpacity: 1 }).bindTooltip(w.name || loc.name, { direction: 'top' }).addTo(g);
     });
 
-    const routeKey = route ? `${route.routeId}:${(route.points || []).length}:${parts.length}` : '';
+    const routeKey = route ? `${route.routeId}:${(route.points || []).length}:${parts.length}:${fitNonce}` : '';
     if (route && fit && parts.length && fittedRoute.current !== routeKey) {
       fittedRoute.current = routeKey;
       const all = parts.flat();
       try { map.current.fitBounds(L.latLngBounds(all.map((p) => [p.latitude, p.longitude])).pad(0.2), { maxZoom: 18 }); } catch { /* ignore */ }
     }
     if (!route) fittedRoute.current = '';
-  }, [ready, route, remainingRoute, fit, locations, mapType]);
+  }, [ready, route, remainingRoute, fit, locations, mapType, fitNonce]);
 
   /* Device GPS marker: always the actual fix, never a building coordinate or snapped point. */
   useEffect(() => {

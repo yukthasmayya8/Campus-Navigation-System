@@ -157,8 +157,15 @@ export function pathGeometryFromResult(graph, result) {
  */
 export function pickNavigationRoute(routeArg, fallback) {
   const isRoute = (v) => v && typeof v === 'object' && !v.nativeEvent && Array.isArray(v.points) && v.points.length > 0;
+  const fromGeometry = (v) => {
+    if (!v || typeof v !== 'object' || v.nativeEvent) return null;
+    if (Array.isArray(v.geometry) && v.geometry.length > 0) return { ...v, points: v.geometry };
+    return null;
+  };
   if (isRoute(routeArg)) return routeArg;
   if (isRoute(fallback)) return fallback;
+  const g1 = fromGeometry(routeArg); if (g1 && g1.points.length > 0) return g1;
+  const g2 = fromGeometry(fallback); if (g2 && g2.points.length > 0) return g2;
   // Accept a fallback that has segments even if points are missing (defensive)
   const hasSegments = (v) => v && typeof v === 'object' && !v.nativeEvent && Array.isArray(v.segments) && v.segments.some((s) => Array.isArray(s) && s.length > 0);
   if (hasSegments(routeArg)) return { ...routeArg, points: routeArg.points || routeArg.segments.flat() };
