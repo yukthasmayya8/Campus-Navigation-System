@@ -25,13 +25,15 @@ export default function AdminHome() {
   const tabs = [
     { key: 'locations', label: '📍 Locations' },
     { key: 'suggestions', label: '📌 Suggested places' },
+    { key: 'issues', label: '⚠️ Location issues' },
     { key: 'surveys', label: '🧪 Survey verification' },
     { key: 'routes', label: '🛤️ Routes' },
     ...(isSuperAdmin ? [
       { key: 'trash', label: '🗑️ Trash' },
       { key: 'audit', label: '📋 Audit log' },
       { key: 'accounts', label: '👤 Accounts' },
-    ] : []),  ];
+    ] : []),
+  ];
 
   useEffect(() => {
     me()

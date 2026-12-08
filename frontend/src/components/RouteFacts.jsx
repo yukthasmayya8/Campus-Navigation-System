@@ -1,4 +1,5 @@
 import { formatDistance, formatWalkTime, segmentsLength, splitAtTimeGaps } from '../lib/geo.js';
+import { buildManeuvers } from '../lib/navigation.js';
 
 /** Walkable pieces of a route. Saved gaps are breaks in evidence, not walked line. */
 export function routeSegments(route) {
@@ -34,12 +35,16 @@ function TriChip({ value, yes, no, unknown, tone = 'green' }) {
 export default function RouteFacts({ route, showDistance = true, detailed = false }) {
   const meters = routeMeters(route);
   const gaps = routeGapCount(route);
+  const turns = Array.isArray(route?.points) && route.points.length > 2
+    ? Math.max(0, buildManeuvers(route.points).filter((m) => !['start', 'arrive', 'straight'].includes(m.type)).length)
+    : null;
   return (
     <>
       {showDistance && (
         <div className="route-card-meta">
           {meters != null && <span title="Approximate distance from recorded GPS">📏 ≈ {formatDistance(meters)}</span>}
           {meters != null && <span>🚶 {formatWalkTime(meters)}</span>}
+          {turns != null && <span title="Estimated turns from route geometry">↱ {turns} turn{turns === 1 ? '' : 's'}</span>}
           {gaps > 0 && (
             <span className="route-meta-warn" title="The recorded line is intentionally broken at each GPS gap">
               ⚠ {gaps} GPS gap{gaps > 1 ? 's' : ''}

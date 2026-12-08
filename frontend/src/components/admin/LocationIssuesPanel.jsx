@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import { adminLocationIssues, updateLocationIssue, errorMessage } from '../../api.js';
 
 export default function LocationIssuesPanel() {
@@ -29,7 +29,7 @@ export default function LocationIssuesPanel() {
     <section>
       <div className="section-head">
         <div>
-          <div className="section-title">? Location issues</div>
+          <div className="section-title">Location issues</div>
           <div className="muted">User-submitted GPS/nearest-building reports. Reports never auto-change coordinates or graph data.</div>
         </div>
         <div className="row" style={{ gap: 8 }}>
@@ -45,23 +45,23 @@ export default function LocationIssuesPanel() {
         </div>
       </div>
       {err && <div className="alert error" style={{ marginBottom: 10 }}>{err}</div>}
-      {loading && <p className="muted">Loading?</p>}
+      {loading && <p className="muted">Loading...</p>}
       {!loading && items.length === 0 && <p className="muted">No reports for this filter.</p>}
       <div className="stack sm">
         {items.map((r) => (
           <div key={r.reportId} className="card" style={{ padding: 14 }}>
             <div className="row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-              <strong>#{r.reportId} ? {r.category}</strong>
+              <strong>#{r.reportId} - {r.category}</strong>
               <span className="chip blue">{r.status}</span>
             </div>
             {r.description && <p style={{ marginTop: 8 }}>{r.description}</p>}
             <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
               {r.latitude != null && r.longitude != null ? `GPS: ${Number(r.latitude).toFixed(6)}, ${Number(r.longitude).toFixed(6)}` : 'GPS: n/a'}
-              {r.accuracyM != null ? ` (?${Math.round(r.accuracyM)} m)` : ''}
-              {r.observedAt ? ` ? observed ${new Date(r.observedAt).toLocaleString()}` : ''}
+              {r.accuracyM != null ? ` (±${Math.round(r.accuracyM)} m)` : ''}
+              {r.observedAt ? ` · observed ${new Date(r.observedAt).toLocaleString()}` : ''}
             </div>
             <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-              Nearest: {r.nearestBuildingName || 'n/a'}{r.nearestDistanceM != null ? ` (${Math.round(r.nearestDistanceM)} m)` : ''} ? Source: {r.selectedSourceName || 'n/a'} ({r.sourceMode || 'n/a'}) ? Destination: {r.selectedDestinationName || 'n/a'}
+              Nearest: {r.nearestBuildingName || 'n/a'}{r.nearestDistanceM != null ? ` (${Math.round(r.nearestDistanceM)} m)` : ''} · Source: {r.selectedSourceName || 'n/a'} ({r.sourceMode || 'n/a'}) · Destination: {r.selectedDestinationName || 'n/a'}
             </div>
             {Array.isArray(r.nearbyBuildings) && r.nearbyBuildings.length > 0 && (
               <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Nearby: {r.nearbyBuildings.map((b) => `${b.name} (${Math.round(b.distanceMeters)} m)`).join(', ')}</div>

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import { haversine, pathLength, locateOnPath, GpsFilter, splitAtGaps, splitAtTimeGaps, formatDistance, formatWalkTime, formatDuration, segmentsLength } from '../src/lib/geo.js';
 import { PathTracker } from '../src/lib/tracker.js';
-import { alternativesFrom } from '../src/lib/routeLogic.js';
+import { alternativesFrom, pickNavigationRoute } from '../src/lib/routeLogic.js';
 
 const M = 1 / 111320; // degrees latitude per metre
 const line = [0, 50, 100].map((m) => ({ latitude: 13 + m * M, longitude: 74 })); // 100 m north-south path
@@ -111,4 +111,19 @@ test('PathTracker keeps the raw device position separate from the route projecti
   near(r.remainingMeters, 75, 1);
   near(r.projected.latitude, 13 + 25 * M, 1e-6);
   assert.notStrictEqual(r.projected.longitude, raw.longitude, 'projection is not the raw GPS marker');
+});
+
+test('pickNavigationRoute ignores click events and keeps selected route geometry', () => {
+  const route = { routeId: 9, routeName: 'A to B', points: [{ latitude: 1, longitude: 2 }, { latitude: 1.1, longitude: 2.1 }], segments: [[{ latitude: 1, longitude: 2 }, { latitude: 1.1, longitude: 2.1 }]] };
+  const fakeClickEvent = { nativeEvent: {}, type: 'click', target: {}, points: undefined };
+  assert.strictEqual(pickNavigationRoute(fakeClickEvent, route), route);
+  assert.strictEqual(pickNavigationRoute(null, route), route);
+  assert.strictEqual(pickNavigationRoute(undefined, route), route);
+  assert.strictEqual(pickNavigationRoute(route, null), route);
+  assert.strictEqual(pickNavigationRoute(fakeClickEvent, null), null);
+  assert.strictEqual(pickNavigationRoute({ points: [] }, route), route);
+
+  const segmentsOnly = { routeId: 10, segments: [[{ latitude: 1, longitude: 2 }, { latitude: 1.1, longitude: 2.1 }]] };
+  const resolved = pickNavigationRoute(segmentsOnly, null);
+  assert.deepStrictEqual(resolved.points, segmentsOnly.segments[0]);
 });
