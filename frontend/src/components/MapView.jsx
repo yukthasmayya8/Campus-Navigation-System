@@ -331,14 +331,14 @@ export default function MapView({
     }
   };
 
-  // Map type selector (top-left)
+  // Map type selector below the Leaflet zoom controls.
   return (
     <div className={`map ${className}`} style={height ? { height } : undefined}>
       <div ref={el} style={{ width: '100%', height: '100%' }} />
-      {/* Map type selector — placed clearly below the header so it never hides the brand. */}
-      <div className="map-type-toggle" style={{ position: 'absolute', top: 86, right: 64, zIndex: 700, display: 'flex', gap: 4, flexWrap: 'wrap', background: 'rgba(255,255,255,0.96)', padding: 4, borderRadius: 10, boxShadow: '0 1px 6px rgba(0,0,0,.2)' }}>
-        <button type="button" onClick={() => handleMapTypeChange('standard')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'standard' ? '#1a73e8' : 'transparent', color: mapType === 'standard' ? '#fff' : '#333', cursor: 'pointer' }} aria-pressed={mapType==='standard'}>Map (Leaflet)</button>
-        <button type="button" aria-pressed={mapType==='satellite'} onClick={() => handleMapTypeChange('satellite')} style={{ padding: '4px 10px', fontSize: 12, minHeight: 28, border: 'none', borderRadius: 6, background: mapType === 'satellite' ? '#1a73e8' : 'transparent', color: mapType === 'satellite' ? '#fff' : '#333', cursor: 'pointer' }} >Satellite map</button>
+      {/* Keep the map type selector grouped with the zoom controls. */}
+      <div className="map-type-toggle">
+        <button type="button" onClick={() => handleMapTypeChange('standard')} aria-pressed={mapType === 'standard'}>Map (Leaflet)</button>
+        <button type="button" aria-pressed={mapType === 'satellite'} onClick={() => handleMapTypeChange('satellite')}>Satellite map</button>
       </div>
       {showMyLocation && (
         <button type="button" className="map-my-location" onClick={recenterOnMe} aria-label="My location" title="My location"

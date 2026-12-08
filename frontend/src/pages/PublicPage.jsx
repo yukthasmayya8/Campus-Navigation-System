@@ -63,6 +63,7 @@ export default function PublicPage() {
   const [loadError, setLoadError] = useState('');
   const [landed, setLanded] = useState(false);
   const [firstTip, setFirstTip] = useState(true);
+  const [navigationScale, setNavigationScale] = useState(1);
   const [category, setCategory] = useState('All');
   const [startSel, setStartSel] = useState(null);
   const [destSel, setDestSel] = useState(null);
@@ -1750,19 +1751,18 @@ export default function PublicPage() {
           tipMin ? (
             <button
               type="button"
-              className="first-tip-card"
-              style={{ position:'fixed', left: 12, bottom: 96, padding: '3px 8px', borderRadius: 999, fontSize: 11, lineHeight: 1, background:'rgba(255,255,255,0.96)', zIndex: 720, boxShadow:'0 1px 6px rgba(0,0,0,.10)', border:'1px solid #dbe5f3', width: 'auto', display: 'inline-flex', alignItems: 'center' }}
+              className="first-tip-card first-tip-card--minimized"
               onClick={() => setTipMin(false)}
               aria-label="Show tip"
             >
               Tip
             </button>
           ) : (
-            <div className="first-tip-card" style={{ position:'fixed', left: 12, bottom: 96, padding: '10px 12px', borderRadius: 14, fontSize: 13, display:'flex', alignItems:'flex-start', justifyContent:'space-between', gap:10, background:'rgba(255,255,255,0.97)', zIndex: 720, boxShadow:'0 4px 14px rgba(0,0,0,.12)', backdropFilter:'blur(6px)', flexWrap:'wrap', maxWidth: 'min(360px, calc(100vw - 24px))' }}>
-              <div style={{ minWidth: 0 }}>
+            <div className="first-tip-card first-tip-card--expanded">
+              <div className="first-tip-content">
                 <strong>Tip:</strong> Search a destination or use Start navigation.
               </div>
-              <div className="first-tip-actions" style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+              <div className="first-tip-actions">
                 <button type="button" className="link" onClick={() => setTipMin(true)}>Minimize</button>
                 <button type="button" className="link" onClick={() => { try { localStorage.setItem('campus-nav-first-tip', '1'); } catch {} setFirstTip(false); }}>Dismiss</button>
               </div>
@@ -1771,7 +1771,7 @@ export default function PublicPage() {
         )}
       </div>
 
-      <header className="public-header">
+      <header className="public-header public-header--map">
         <div className="public-brand">
           <span className="brand-icon" aria-hidden="true">🧭</span>
           <span>SMVITM Navigate<small>Bantakal, Udupi</small></span>
@@ -1808,7 +1808,15 @@ export default function PublicPage() {
           aria-label={sheet === 'full' ? 'Collapse panel' : 'Expand panel'}
           onClick={() => setSheet((s) => (s === 'full' ? 'half' : s === 'half' ? 'full' : 'half'))}
         />
-        <div className="sheet-scroll">{sheetBody()}</div>
+        <div className="sheet-scroll">
+          <div className="navigation-scale-control" role="group" aria-label="Navigation interface size">
+            <span>UI size</span>
+            <button type="button" onClick={() => setNavigationScale((scale) => Math.max(0.8, Number((scale - 0.1).toFixed(1))))} disabled={navigationScale <= 0.8} aria-label="Decrease navigation interface size">−</button>
+            <output aria-live="polite">{Math.round(navigationScale * 100)}%</output>
+            <button type="button" onClick={() => setNavigationScale((scale) => Math.min(1.3, Number((scale + 0.1).toFixed(1))))} disabled={navigationScale >= 1.3} aria-label="Increase navigation interface size">+</button>
+          </div>
+          <div className="sheet-content" style={{ zoom: navigationScale }}>{sheetBody()}</div>
+        </div>
       </section>
 
       {suggestOpen && (
