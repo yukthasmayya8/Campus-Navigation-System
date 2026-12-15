@@ -1,4 +1,44 @@
-// Client copy of the backend's reverse-match + sort rules, used when working from the offline cache.
+import { haversine, pathLength, splitAtTimeGaps } from './geo.js';
+
+// Normalize any route-like object into { ...route, points:[{latitude,longitude,...}], segments, distanceMeters }.
+// This is the single shape used by preview, navigation, and offline fallback.
+export function normalizeRoutePoints(route) {
+  if (!route || typeof route !== 'object') return [];
+  const src = Array.isArray(route.points) && route.points.length ? route.points
+    : Array.isArray(route.geometry) && route.geometry.length ? route.geometry
+    : Array.isArray(route.segments) && route.segments.length ? route.segments.flat()
+    : [];
+  const out = [];
+  for (const p of src) {
+    if (!p) continue;
+    const latitude = Number(p.latitude ?? p.lat ?? (Array.isArray(p) ? p[0] : NaN));
+    const longitude = Number(p.longitude ?? p.lng ?? (Array.isArray(p) ? p[1] : NaN));
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+    if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) continue;
+    out.push({
+      ...p,
+      latitude,
+      longitude,
+      sequenceNumber: p.sequenceNumber ?? p.sequence_number ?? (out.length + 1),
+    });
+  }
+  return out;
+}
+
+export function normalizeRoute(route) {
+  if (!route || typeof route !== 'object' || route.nativeEvent) return null;
+  const points = normalizeRoutePoints(route);
+  const segments = Array.isArray(route.segments) && route.segments.some((s) => Array.isArray(s) && s.length)
+    ? route.segments.map((seg) => normalizeRoutePoints({ points: seg })).filter((seg) => seg.length)
+    : (points.length ? splitAtTimeGaps(points) : []);
+  if (!points.length && !segments.length) return null;
+  const flat = points.length ? points : segments.flat();
+  const distanceMeters = Number.isFinite(route.distanceMeters) ? route.distanceMeters
+    : Number.isFinite(route.distance) ? route.distance
+    : Number.isFinite(route.distance_m) ? route.distance_m
+    : pathLength(flat);
+  return { ...route, points: flat, segments, distanceMeters };
+}
 
 export function reverseRoute(r) {
   const renum = (a) => [...a].reverse().map((x, i) => ({ ...x, sequenceNumber: i + 1 }));
@@ -124,52 +164,14 @@ export function dijkstra(graph, sourceId, destId) {
   return { nodes: pathNodes, edges: pathEdges, distance: dist.get(destId) };
 }
 
-/**
- * Extract path geometry from a Dijkstra result.
- * Converts edge references into a flat latitude/longitude coordinate array.
- */
-export function pathGeometryFromResult(graph, result) {
-  if (!graph || !result || !Array.isArray(result.edges)) return [];
-  const { nodes } = graph;
-  const norm = (pt) => {
-    if (!pt) return null;
-    if (Array.isArray(pt)) return { latitude: pt[0], longitude: pt[1] };
-    if (Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude)) return { latitude: pt.latitude, longitude: pt.longitude };
-    if (Number.isFinite(pt.lat) && Number.isFinite(pt.lng)) return { latitude: pt.lat, longitude: pt.lng };
-    return null;
-  };
-  const pts = [];
-  for (const e of result.edges) {
-    const a = nodes[e.from], b = nodes[e.to];
-    const geom = Array.isArray(e.geometry) && e.geometry.length ? e.geometry.map(norm).filter(Boolean) : [norm(a), norm(b)].filter(Boolean);
-    for (const pt of geom) {
-      const last = pts[pts.length - 1];
-      if (!last || last.latitude !== pt.latitude || last.longitude !== pt.longitude) pts.push(pt);
-    }
-  }
-  return pts;
-}
-
-/**
- * Resolve the route object to use for navigation.
- * Guards against click/event handlers accidentally passing a DOM event as the route.
- * Returns null when no usable route geometry is available.
- */
 export function pickNavigationRoute(routeArg, fallback) {
-  const isRoute = (v) => v && typeof v === 'object' && !v.nativeEvent && Array.isArray(v.points) && v.points.length > 0;
-  const fromGeometry = (v) => {
-    if (!v || typeof v !== 'object' || v.nativeEvent) return null;
-    if (Array.isArray(v.geometry) && v.geometry.length > 0) return { ...v, points: v.geometry };
-    return null;
-  };
-  if (isRoute(routeArg)) return routeArg;
-  if (isRoute(fallback)) return fallback;
-  const g1 = fromGeometry(routeArg); if (g1 && g1.points.length > 0) return g1;
-  const g2 = fromGeometry(fallback); if (g2 && g2.points.length > 0) return g2;
-  // Accept a fallback that has segments even if points are missing (defensive)
-  const hasSegments = (v) => v && typeof v === 'object' && !v.nativeEvent && Array.isArray(v.segments) && v.segments.some((s) => Array.isArray(s) && s.length > 0);
-  if (hasSegments(routeArg)) return { ...routeArg, points: routeArg.points || routeArg.segments.flat() };
-  if (hasSegments(fallback)) return { ...fallback, points: fallback.points || fallback.segments.flat() };
+  const isUsable = (v) => v && typeof v === 'object' && !v.nativeEvent && Array.isArray(v.points) && v.points.length > 0;
+  if (isUsable(routeArg)) return routeArg;
+  if (isUsable(fallback)) return fallback;
+  for (const c of [routeArg, fallback]) {
+    const n = normalizeRoute(c);
+    if (n && n.points.length > 0) return n;
+  }
   return null;
 }
 

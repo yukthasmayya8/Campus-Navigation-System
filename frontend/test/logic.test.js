@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import { haversine, pathLength, locateOnPath, GpsFilter, splitAtGaps, splitAtTimeGaps, formatDistance, formatWalkTime, formatDuration, segmentsLength } from '../src/lib/geo.js';
 import { PathTracker } from '../src/lib/tracker.js';
-import { alternativesFrom, pickNavigationRoute } from '../src/lib/routeLogic.js';
+import { alternativesFrom, pickNavigationRoute, normalizeRoute } from '../src/lib/routeLogic.js';
 
 const M = 1 / 111320; // degrees latitude per metre
 const line = [0, 50, 100].map((m) => ({ latitude: 13 + m * M, longitude: 74 })); // 100 m north-south path
@@ -125,5 +125,30 @@ test('pickNavigationRoute ignores click events and keeps selected route geometry
 
   const segmentsOnly = { routeId: 10, segments: [[{ latitude: 1, longitude: 2 }, { latitude: 1.1, longitude: 2.1 }]] };
   const resolved = pickNavigationRoute(segmentsOnly, null);
-  assert.deepStrictEqual(resolved.points, segmentsOnly.segments[0]);
+  assert.strictEqual(resolved.points.length, 2);
+  assert.strictEqual(resolved.points[0].latitude, 1);
+  assert.strictEqual(resolved.points[1].longitude, 2.1);
+});
+
+
+test('normalizeRoute accepts geometry/latlng formats and preserves point count for preview+start', () => {
+  const route = {
+    routeId: 'g1',
+    routeName: 'Graph path',
+    geometry: [{ latitude: 13.2543, longitude: 74.7843 }, { latitude: 13.2548, longitude: 74.7850 }, { latitude: 13.2552, longitude: 74.7855 }],
+    distance: 210,
+  };
+  const n = normalizeRoute(route);
+  assert.ok(n);
+  assert.strictEqual(n.points.length, 3);
+  assert.strictEqual(n.distanceMeters, 210);
+  // pickNavigationRoute must accept the same shape (this was the start-navigation bug)
+  const picked = pickNavigationRoute(route, null);
+  assert.ok(picked);
+  assert.strictEqual(picked.points.length, n.points.length);
+
+  // preview uses points/segments; start uses pickNavigationRoute -> same count
+  const previewCount = (n.points || []).length;
+  const startRoute = pickNavigationRoute(n, null);
+  assert.strictEqual(startRoute.points.length, previewCount);
 });
