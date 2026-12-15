@@ -11,12 +11,13 @@ import { queueIssue, listPendingIssues, markIssueSynced, makeClientReportId } fr
 import { PathTracker } from '../lib/tracker.js';
 import { formatDistance, formatWalkTime, splitAtTimeGaps, haversine, GAP_AFTER_MS } from '../lib/geo.js';
 import { findRecordedRouteFromPosition } from '../lib/recordedRoutes.js';
-import { pickNavigationRoute } from '../lib/routeLogic.js';
+import { pickNavigationRoute, normalizeRoute } from '../lib/routeLogic.js';
 import { buildManeuvers, getNavigationCue, formatTurnDistance } from '../lib/navigation.js';
 import { chooseHeading } from '../lib/positionFilter.js';
 import { isDebugEnabled } from '../lib/gpsDiagnostics.js';
 import { resolveBuilding, trackBuilding, navigationSource, formatBuildingStatus } from '../lib/buildingDetection.js';
 import { captureBestPosition, normalisePosition, secureContextAllowed, gpsConfidence, formatFixCoordinates, validateCoordinateInput } from '../lib/geolocation.js';
+import { createGpsSimulator, isSimEnabled } from '../lib/gpsSimulator.js';
 import { useLocationCapture } from '../hooks/useLocationCapture.js';
 import { useWakeLock } from '../hooks/useWakeLock.js';
 import { useCompass } from '../hooks/useCompass.js';
@@ -125,6 +126,7 @@ export default function PublicPage() {
   const uiLastAtRef = useRef(0);
 
   const watchId = useRef(null);
+  const simRef = useRef(null);
   const tracker = useRef(null);
   const reqSeq = useRef(0);
   const posRef = useRef(null); // last raw device fix, used only for map recentering
@@ -248,8 +250,10 @@ export default function PublicPage() {
       // Restore an in-progress route after a reload (never raw GPS coordinates).
       try {
         const saved = JSON.parse(sessionStorage.getItem(ACTIVE_ROUTE_KEY) || 'null');
-        if (saved?.route?.points?.length) {
-          setSelected(saved.route);
+        const restoredRoute = normalizeRoute(saved?.route);
+        if (restoredRoute?.points?.length) {
+          setSelected(restoredRoute);
+          selectedRef.current = restoredRoute;
           setRouteSourceLabel(saved.sourceLabel || '');
           if (saved.destId) {
             const l = (locs || []).find((x) => String(x.locationId) === String(saved.destId));
@@ -378,6 +382,7 @@ export default function PublicPage() {
   const fetchSuggestions = useCallback(async (q) => (await searchLocations(q, 8)).map(itemFor), []);
 
   function stopWatch() {
+    if (simRef.current) { try { simRef.current.stop(); } catch {} simRef.current = null; }
     if (watchId.current !== null) {
       try { navigator.geolocation.clearWatch(watchId.current); } catch { /* ignore */ }
       watchId.current = null;
@@ -479,16 +484,41 @@ export default function PublicPage() {
   }, []);
 
   function startWatch() {
-    if (!('geolocation' in navigator)) {
+    const simEnabled = isSimEnabled();
+    if (!simEnabled && !('geolocation' in navigator)) {
       setGpsNote('This browser does not support GPS. You can still follow the route on the map.');
       return;
     }
-    if (!secureContextAllowed()) {
+    if (!simEnabled && !secureContextAllowed()) {
       setGpsNote('GPS requires HTTPS. Open this site over https:// to use live navigation.');
       return;
     }
     stopWatch();
     try {
+      if (simEnabled) {
+        const route = pickNavigationRoute(selectedRef.current, selected);
+        const pts = route?.points?.length ? route.points : (selectedRef.current?.points || selected?.points || []);
+        simRef.current = createGpsSimulator({
+          points: pts,
+          speedMps: 1.4,
+          onStatus: (msg) => setGpsNote(msg),
+          onFix: (p) => {
+            try {
+              const fix = normalisePosition(p);
+              const age = Date.now() - fix.timestamp;
+              const building = observeBuilding(fix);
+              const confidence = gpsConfidence(fix);
+              const state = age > 10000 ? 'stale' : building?.status === 'between' ? 'ambiguous' : building?.status === 'outside' ? 'outside' : confidence === 'stale' ? 'stale' : confidence === 'low' ? 'low' : confidence === 'moderate' ? 'moderate' : 'high';
+              if (!tracker.current) { queueUi({ fix, gpsState: state, note: age > 10000 ? 'Searching for GPS…' : '' }); return; }
+              const r = tracker.current.update(fix);
+              if (!r.ok) { queueUi({ fix, gpsState: state, accepted: false, reason: r.reason, note: r.reason === 'stale' || age > 10000 ? 'Searching for GPS — waiting for a fresh fix.' : gpsReasonNote(r.reason, fix.accuracy) }); return; }
+              queueUi({ fix, gpsState: state, accepted: true, r, note: r.weakSignal ? `GPS signal weak (±${Math.round(r.accuracy)} m). No off-path alerts while accuracy is poor.` : '' });
+            } catch (e) { console.error('[sim] fix error', e); }
+          },
+        });
+        simRef.current.start();
+        return;
+      }
       watchId.current = navigator.geolocation.watchPosition(
         (p) => {
           const fix = normalisePosition(p);
@@ -560,53 +590,56 @@ export default function PublicPage() {
   }, [navigating]);
 
   function startNav(routeArg) {
-    let route = pickNavigationRoute(routeArg, selectedRef.current) || pickNavigationRoute(selected, null);
-    // Defensive: some graph/legacy payloads use geometry instead of points.
-    if (!route && routeArg && typeof routeArg === 'object' && Array.isArray(routeArg.geometry) && routeArg.geometry.length > 0) {
-      route = { ...routeArg, points: routeArg.geometry };
-    }
-    if (!route && selected && typeof selected === 'object' && Array.isArray(selected.geometry) && selected.geometry.length > 0) {
-      route = { ...selected, points: selected.geometry };
-    }
-    if (!route) {
-      const dbg = selectedRef.current || selected || routeArg;
-      const pts = Array.isArray(dbg?.points) ? dbg.points.length : (dbg?.points ? 'invalid' : 0);
-      const geom = Array.isArray(dbg?.geometry) ? dbg.geometry.length : 0;
-      setNotice(`No walkable route geometry is available for this route. (debug: route=${dbg?.routeId ?? dbg?.routeName ?? 'none'}, points=${pts}, geometry=${geom})`);
-      return;
-    }
-    setGpsNote('');
-    const canUseLiveGps = ('geolocation' in navigator) && secureContextAllowed();
-    if (!canUseLiveGps) {
-      setGpsNote('Live GPS needs a modern browser over HTTPS (or localhost). You can still follow the route on the map.');
-    }
-    const segments = route.segments?.length ? route.segments : splitAtTimeGaps(route.points || []);
-    const destLoc = destSelRef.current?.loc
-      || locationsRef.current.find((l) => l.locationId === destSelRef.current?.id);
-    tracker.current = new PathTracker(route.points || [], {
-      segments, offPathMeters: OFFPATH_M, offPathFixes: OFFPATH_FIXES, arrivalMeters: ARRIVAL_M,
-      destinationEntrance: route.navigationDestinationEntrance || route.destinationEntrance
-        || (destLoc ? { latitude: destLoc.latitude, longitude: destLoc.longitude } : null),
-    });
     try {
-      sessionStorage.setItem(ACTIVE_ROUTE_KEY, JSON.stringify({
-        route, sourceLabel: routeSourceLabel || startSel?.label || '', destId: destSelRef.current?.id,
-      }));
-    } catch { /* session storage is optional */ }
-    setSelected(route);
-    setNavInfo(null);
-    setFilteredGps(null);
-    setReroute(null);
-    spokenRef.current = { arrived: false, offPath: false, lastTurnKey: '' };
-    if (voicePref.enabled) speakPhrase('start', voicePref.lang);
-    rerouteCooldown.current = 0;
-    setNavigating(true);
-    navigatingRef.current = true;
-    setFollowMe(true);
-    setFitNonce((n) => n + 1);
-    setSheet('half');
-    wake.acquire();
-    if (canUseLiveGps) startWatch();
+      let route = pickNavigationRoute(routeArg, selectedRef.current) || pickNavigationRoute(selected, null);
+      if (!route) route = normalizeRoute(selectedRef.current) || normalizeRoute(selected) || normalizeRoute(routeArg);
+      if (!route || !Array.isArray(route.points) || route.points.length < 2) {
+        const dbg = routeArg || selectedRef.current || selected;
+        const pts = Array.isArray(dbg?.points) ? dbg.points.length : (dbg?.points ? 'invalid' : 0);
+        const geom = Array.isArray(dbg?.geometry) ? dbg.geometry.length : 0;
+        const msg = `No walkable route geometry is available for this route. (route=${dbg?.routeId ?? dbg?.routeName ?? 'none'}, points=${pts}, geometry=${geom})`;
+        console.error('[startNav] no geometry', { dbg, routeArg, selected, selectedRef: selectedRef.current });
+        setNotice(msg);
+        return;
+      }
+      route = normalizeRoute(route) || route;
+      selectedRef.current = route;
+      setSelected(route);
+      setGpsNote('');
+      const canUseLiveGps = ('geolocation' in navigator) && secureContextAllowed();
+      if (!canUseLiveGps) {
+        setGpsNote('Live GPS needs a modern browser over HTTPS (or localhost). You can still follow the route on the map.');
+      }
+      const segments = route.segments?.length ? route.segments : splitAtTimeGaps(route.points || []);
+      const destLoc = destSelRef.current?.loc
+        || locationsRef.current.find((l) => l.locationId === destSelRef.current?.id);
+      tracker.current = new PathTracker(route.points || [], {
+        segments, offPathMeters: OFFPATH_M, offPathFixes: OFFPATH_FIXES, arrivalMeters: ARRIVAL_M,
+        destinationEntrance: route.navigationDestinationEntrance || route.destinationEntrance
+          || (destLoc ? { latitude: destLoc.latitude, longitude: destLoc.longitude } : null),
+      });
+      try {
+        sessionStorage.setItem(ACTIVE_ROUTE_KEY, JSON.stringify({
+          route, sourceLabel: routeSourceLabel || startSel?.label || '', destId: destSelRef.current?.id,
+        }));
+      } catch { /* session storage is optional */ }
+      setNavInfo(null);
+      setFilteredGps(null);
+      setReroute(null);
+      spokenRef.current = { arrived: false, offPath: false, lastTurnKey: '' };
+      if (voicePref.enabled) speakPhrase('start', voicePref.lang);
+      rerouteCooldown.current = 0;
+      setNavigating(true);
+      navigatingRef.current = true;
+      setFollowMe(true);
+      setFitNonce((n) => n + 1);
+      setSheet('half');
+      wake.acquire();
+      if (canUseLiveGps) startWatch();
+    } catch (err) {
+      console.error('[startNav] failed', err);
+      setNotice(err?.message || 'Could not start navigation. Please try again.');
+    }
   }
 
   function stopNav() {
@@ -689,7 +722,7 @@ export default function PublicPage() {
   function resetPlanning() {
     reqSeq.current++;
     stopNav();
-    setRoutes(null); setSelected(null); setRouteSourceLabel(''); setRouteMsg(''); setNotice(''); setBusy(false); setConfirmNav(false);
+    setRoutes(null); setSelected(null); selectedRef.current = null; setRouteSourceLabel(''); setRouteMsg(''); setNotice(''); setBusy(false); setConfirmNav(false);
   }
 
   async function syncPendingIssues() {
@@ -852,9 +885,10 @@ export default function PublicPage() {
         setRouteMsg(data.message || (data.offline ? 'Showing verified routes saved on this device (offline).' : ''));
       }
 
-      setRoutes(displayedRoutes);
-      if (displayedRoutes.length > 0) {
-        const first = displayedRoutes[0];
+      const normalized = displayedRoutes.map((r) => normalizeRoute(r) || r).filter(Boolean);
+      setRoutes(normalized);
+      if (normalized.length > 0) {
+        const first = normalized[0];
         setSelected(first);
         selectedRef.current = first;
         setRouteSourceLabel(startSel?.label || first.sourceLabel || '');
@@ -874,8 +908,10 @@ export default function PublicPage() {
 
   function chooseRoute(r, sourceLabel = '') {
     stopNav();
-    setSelected(r);
-    setRouteSourceLabel(sourceLabel || r.sourceLabel || startSel?.label || '');
+    const route = normalizeRoute(r) || r;
+    setSelected(route);
+    selectedRef.current = route;
+    setRouteSourceLabel(sourceLabel || route?.sourceLabel || startSel?.label || '');
     setNotice('');
     setSheet('half');
   }
