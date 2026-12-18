@@ -9,7 +9,7 @@ import { getLocations, searchLocations, getRoutes, submitLocationSuggestion, sub
 import { readCache } from '../lib/offline.js';
 import { queueIssue, listPendingIssues, markIssueSynced, makeClientReportId } from '../lib/issueQueue.js';
 import { PathTracker } from '../lib/tracker.js';
-import { formatDistance, formatWalkTime, splitAtTimeGaps, haversine, GAP_AFTER_MS } from '../lib/geo.js';
+import { formatDistance, formatWalkTime, splitAtTimeGaps, haversine, pathLength, GAP_AFTER_MS } from '../lib/geo.js';
 import { findRecordedRouteFromPosition } from '../lib/recordedRoutes.js';
 import { pickNavigationRoute, normalizeRoute } from '../lib/routeLogic.js';
 import { buildManeuvers, getNavigationCue, formatTurnDistance } from '../lib/navigation.js';
@@ -166,6 +166,14 @@ export default function PublicPage() {
     }
     if (!navInfo?.offPath) spokenRef.current.offPath = false;
   }, [navInfo, navigating, voicePref]);
+
+  const navManeuvers = useMemo(() => buildManeuvers(selected?.points || []), [selected?.routeId, selected?.points?.length]);
+  const navCue = useMemo(() => {
+    if (!navigating || !selected) return null;
+    const total = selected.distanceMeters || pathLength(selected.points || []) || 0;
+    const remaining = navInfo?.remainingMeters ?? total;
+    return getNavigationCue(navManeuvers, total, remaining);
+  }, [navigating, selected, navManeuvers, navInfo?.remainingMeters]);
 
   // Turn-by-turn voice cue from actual route geometry (no invented routing).
   useEffect(() => {
@@ -950,13 +958,6 @@ export default function PublicPage() {
   const sameChoice = startSel && destSel && String(startSel.id) === String(destSel.id);
   const canFind = startSel && destSel && !sameChoice && !busy;
   const selectedHasGap = selected ? splitAtTimeGaps(selected.points || []).length > 1 : false;
-  const navManeuvers = useMemo(() => buildManeuvers(selected?.points || []), [selected?.routeId, selected?.points?.length]);
-  const navCue = useMemo(() => {
-    if (!navigating || !selected) return null;
-    const total = selected.distanceMeters || pathLength(selected.points || []) || 0;
-    const remaining = navInfo?.remainingMeters ?? total;
-    return getNavigationCue(navManeuvers, total, remaining);
-  }, [navigating, selected, navManeuvers, navInfo?.remainingMeters]);
   const remainingRoute = useMemo(() => {
     if (!navigating || !selected || !navInfo?.projected || !Array.isArray(selected.points) || selected.points.length < 2) return null;
     const idx = Math.max(0, Math.min((selected.points.length - 2), navInfo.segment ?? navInfo.pointIndex ?? 0));
