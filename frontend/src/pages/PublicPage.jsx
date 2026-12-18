@@ -127,6 +127,7 @@ export default function PublicPage() {
 
   const watchId = useRef(null);
   const simRef = useRef(null);
+  const walkedTrailRef = useRef([]);
   const tracker = useRef(null);
   const reqSeq = useRef(0);
   const posRef = useRef(null); // last raw device fix, used only for map recentering
@@ -178,6 +179,8 @@ export default function PublicPage() {
   // Turn-by-turn voice cue from actual route geometry (no invented routing).
   useEffect(() => {
     if (!navigating || !voicePref.enabled || !navCue?.next) return;
+    const acc = Number(rawGps?.accuracy);
+    if (!Number.isFinite(acc) || acc > 35 || navInfo?.weakSignal) return; // avoid misleading indoor directions
     const next = navCue.next;
     const d = navCue.distanceToNext;
     const turnLabel = (type, lang) => {
@@ -206,7 +209,7 @@ export default function PublicPage() {
       spokenRef.current.lastTurnKey = key;
       speakText(text, voicePref.lang, { interrupt: false });
     }
-  }, [navigating, voicePref, navCue, navInfo?.arrived, selected?.routeId]);
+  }, [navigating, voicePref, navCue, navInfo?.arrived, navInfo?.weakSignal, rawGps?.accuracy, selected?.routeId]);
 
   useEffect(() => {
     me().then((data) => {
@@ -465,6 +468,13 @@ export default function PublicPage() {
       setFilterAccepted(true);
       setFilterReason('accepted');
       setFilteredGps({ ...payload.r.position, accuracy: payload.r.accuracy });
+      if (payload.r.projected && Number.isFinite(payload.r.projected.latitude)) {
+        const last = walkedTrailRef.current[walkedTrailRef.current.length - 1];
+        const next = { latitude: payload.r.projected.latitude, longitude: payload.r.projected.longitude };
+        if (!last || Math.abs(last.latitude - next.latitude) > 0.000005 || Math.abs(last.longitude - next.longitude) > 0.000005) {
+          walkedTrailRef.current = [...walkedTrailRef.current.slice(-400), next];
+        }
+      }
       setNavInfo(payload.r);
       if (payload.r.offPath) considerReroute(payload.r);
       else setReroute((cur) => (cur ? null : cur));
@@ -634,6 +644,7 @@ export default function PublicPage() {
       setNavInfo(null);
       setFilteredGps(null);
       setReroute(null);
+      walkedTrailRef.current = [];
       spokenRef.current = { arrived: false, offPath: false, lastTurnKey: '' };
       if (voicePref.enabled) speakPhrase('start', voicePref.lang);
       rerouteCooldown.current = 0;
@@ -661,6 +672,7 @@ export default function PublicPage() {
     setNavigating(false);
     // Raw GPS and current-building state are intentionally kept: they describe the device,
     // not the active route. Only navigation-derived state is cleared here.
+    walkedTrailRef.current = [];
     setFilteredGps(null); setNavInfo(null); setReroute(null); setGpsNote('');
   }
 
@@ -1101,19 +1113,18 @@ export default function PublicPage() {
           <div className="hero">
             <div className="hero-photo-wrap">
               <img className="hero-photo" src="/campus-drone.jpg" alt="Aerial view of SMVITM campus, Bantakal" />
-              <div className="hero-photo-caption">SMVITM campus · aerial view</div>
             </div>
-            <h2>Find your way around SMVITM</h2>
-            <p>Search any campus building, compare verified walking routes and follow live GPS — no login needed.</p>
+            <div>
+              <h2 style={{ marginBottom: 4 }}>Find your way around campus</h2>
+              <p style={{ margin: 0 }}>Pick a place and follow the route.</p>
+            </div>
             <div className="hero-actions">
-              <button type="button" className="hero-main" onClick={() => { setPlannerMode('full'); setLanded(true); setSheet('half'); }}>Start navigation</button>
-              <button type="button" onClick={() => { setPlannerMode('quick'); setLanded(true); setSheet('half'); setConfirmNav(false); }}>Plan a walk</button>
+              <button type="button" className="hero-main" onClick={() => { setPlannerMode('quick'); setLanded(true); setSheet('half'); setConfirmNav(false); }}>Plan a walk</button>
               <button type="button" onClick={() => nav('/buildings')}>Browse buildings</button>
             </div>
-            <small>Outdoor building-to-building routes recorded by campus administrators.</small>
           </div>
           <div className="stack sm">
-            <label htmlFor="landing-search">Where do you want to go?</label>
+            <label htmlFor="landing-search">Where to?</label>
             <SearchBox
               id="landing-search"
               value={destSel}
@@ -1142,7 +1153,7 @@ export default function PublicPage() {
                 } catch { /* user can still choose start manually */ }
               }}
               fetchItems={fetchSuggestions}
-              placeholder="Search a building or facility…"
+              placeholder="Search a building..."
             />
             {destLoc && (
               <div className="loc-card">
@@ -1161,24 +1172,23 @@ export default function PublicPage() {
       <div className="stack">
         <div className="sheet-head">
           <div>
-            <div className="sheet-title">{selected ? 'Route details' : navigating ? 'Navigating' : 'Plan your walk'}</div>
-            <div className="sheet-sub">SMVITM campus · Bantakal, Udupi</div>
+            <div className="sheet-title">{selected ? 'Route' : navigating ? 'Navigating' : 'Plan your walk'}</div>
+            <div className="sheet-sub">SMVITM campus</div>
           </div>
           {!navigating && !selected && (
-            <button type="button" className="icon ghost" onClick={() => setLanded(false)} aria-label="Show welcome screen">⌂</button>
+            <button type="button" className="icon ghost" onClick={() => setLanded(false)} aria-label="Home">⌂</button>
           )}
         </div>
 
         {confirmNav && destSel && !selected && !navigating && plannerMode === 'full' && (
           <div className="panel-card stack sm" style={{ marginBottom: 12, padding: 14, border: '1px solid #cfe0f5', borderRadius: 14, background: '#f7fbff' }}>
             <div className="section-title" style={{ margin: 0 }}>Confirm route</div>
-            <div style={{ fontSize: 14 }}><strong>Destination:</strong> {destSel.label}</div>
-            <div style={{ fontSize: 14 }}><strong>Start:</strong> {startSel?.label || (locatingMe ? 'Detecting your current location...' : 'Choose a starting point')}</div>
-            <div className="muted" style={{ fontSize: 12 }}>Current detected location is used as start when available. You can change start or destination below before continuing.</div>
+            <div style={{ fontSize: 14 }}><strong>To:</strong> {destSel.label}</div>
+            <div style={{ fontSize: 14 }}><strong>From:</strong> {startSel?.label || (locatingMe ? 'Detecting location...' : 'Choose start')}</div>
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="primary" style={{ width: 'auto' }} disabled={!startSel || !destSel || busy} onClick={() => { setConfirmNav(false); findRoutes(); }}>{busy ? 'Finding routes...' : 'Confirm & find routes'}</button>
-              <button type="button" style={{ width: 'auto' }} disabled={locatingMe} onClick={useMyLocation}>{locatingMe ? 'Detecting...' : 'Use current location'}</button>
-              <button type="button" style={{ width: 'auto' }} onClick={() => setConfirmNav(false)}>Change locations</button>
+              <button type="button" className="primary" style={{ width: 'auto' }} disabled={!startSel || !destSel || busy} onClick={() => { setConfirmNav(false); findRoutes(); }}>{busy ? 'Finding...' : 'Show routes'}</button>
+              <button type="button" style={{ width: 'auto' }} disabled={locatingMe} onClick={useMyLocation}>{locatingMe ? 'Detecting...' : 'Use my location'}</button>
+              <button type="button" style={{ width: 'auto' }} onClick={() => setConfirmNav(false)}>Change</button>
             </div>
           </div>
         )}
@@ -1233,7 +1243,7 @@ export default function PublicPage() {
               <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:8 }}>
                 <div>
                   <div className="section-title" style={{ margin: 0 }}>Plan a walk</div>
-                  <div className="muted" style={{ fontSize: 12 }}>Choose destination. Start is auto-detected (you can change it).</div>
+                  <div className="muted" style={{ fontSize: 12 }}>Pick destination. Start is auto-detected.</div>
                 </div>
                 <button type="button" className="link" onClick={() => setPlannerMode('full')}>Full navigation</button>
               </div>
@@ -1474,7 +1484,7 @@ export default function PublicPage() {
         {routes && !selected && !navigating && (
           <div>
             <div className="section-title" style={{ marginBottom: 8 }}>
-              {routes.length} verified route{routes.length === 1 ? '' : 's'}
+              {routes.length} route{routes.length === 1 ? '' : 's'}
             </div>
             <div className="sort-row" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
               {routes.length > 1 && (
@@ -1517,12 +1527,12 @@ export default function PublicPage() {
             {routes.length === 0 && (
               <div className="empty-card">
                 <div className="empty-icon">🗺️</div>
-                <div className="empty-title">No verified walking route found between these places yet.</div>
-                <div className="empty-sub">Try another start, use your current location, or suggest this path for admin review.</div>
+                <div className="empty-title">No recorded route found.</div>
+                <div className="empty-sub">Try a different start or use your location.</div>
                 <div className="empty-actions">
-                  <button type="button" className="secondary" onClick={() => setSuggestOpen(true)}>Suggest this path / missing place</button>
-                  <button type="button" className="secondary" onClick={() => { setStartSel(null); setNotice('Choose a different starting building.'); }}>Try a different starting point</button>
-                  <button type="button" onClick={useMyLocation} disabled={locatingMe}>{locatingMe ? 'Detecting…' : 'Use my current location instead'}</button>
+                  <button type="button" className="secondary" onClick={() => setSuggestOpen(true)}>Suggest place</button>
+                  <button type="button" className="secondary" onClick={() => { setStartSel(null); setNotice('Choose a different start.'); }}>Change start</button>
+                  <button type="button" onClick={useMyLocation} disabled={locatingMe}>{locatingMe ? 'Detecting…' : 'Use my location'}</button>
                 </div>
               </div>
             )}
@@ -1577,23 +1587,36 @@ export default function PublicPage() {
             ) : (
               <>
                 <div className="nav-panel">
-                  {navCue?.next && (
-                    <div className="route-card" style={{ padding: 12, marginBottom: 8, background: '#f8fbff' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <div style={{ fontSize: 28, lineHeight: 1, minWidth: 32, textAlign: 'center' }} aria-hidden="true">{navCue.next.icon || '↑'}</div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontWeight: 700, fontSize: 16 }}>
-                            {navCue.next.label || ({straight:'Continue along the recorded route',slight_right:'Bear right',slight_left:'Bear left',right:'Turn right',left:'Turn left',sharp_right:'Turn sharply right',sharp_left:'Turn sharply left',arrive:'Arrive at destination',start:'Head toward the route'})[navCue.next.type] || 'Continue along the recorded route'}
+                  {(() => {
+                    const acc = Number(rawGps?.accuracy);
+                    const poorGps = !Number.isFinite(acc) || acc > 35;
+                    const indoorsLike = poorGps || navInfo?.weakSignal || (navInfo?.offPath && acc > 25);
+                    const next = navCue?.next;
+                    return (
+                      <div className="route-card" style={{ padding: 12, marginBottom: 8, background: indoorsLike ? '#fff8e6' : '#f8fbff' }}>
+                        {indoorsLike && (
+                          <div style={{ fontSize: 12, color: '#8a5a00', marginBottom: 8 }}>
+                            GPS weak{Number.isFinite(acc) ? ` (±${Math.round(acc)} m)` : ''}. Follow the blue route line on the map.
                           </div>
-                          <div className="muted" style={{ fontSize: 12 }}>
-                            {navCue.next.type === 'arrive'
-                              ? `To ${destSel?.label || 'destination'}`
-                              : `${formatTurnDistance(navCue.distanceToNext)} (${formatDistance(navCue.distanceToNext)})`}
+                        )}
+                        {next ? (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                            <div style={{ fontSize: 28, lineHeight: 1, minWidth: 32, textAlign: 'center' }} aria-hidden="true">{next.icon || '↑'}</div>
+                            <div style={{ flex: 1 }}>
+                              <div style={{ fontWeight: 700, fontSize: 16 }}>
+                                {next.label || ({straight:'Continue straight',slight_right:'Bear right',slight_left:'Bear left',right:'Turn right',left:'Turn left',sharp_right:'Sharp right',sharp_left:'Sharp left',arrive:'Arrive at destination',start:'Follow the route'})[next.type] || 'Follow the route'}
+                              </div>
+                              <div className="muted" style={{ fontSize: 12 }}>
+                                {next.type === 'arrive' ? `To ${destSel?.label || 'destination'}` : `${formatTurnDistance(navCue?.distanceToNext)} (${formatDistance(navCue?.distanceToNext)})`}
+                              </div>
+                            </div>
                           </div>
-                        </div>
+                        ) : (
+                          <div style={{ fontWeight: 700, fontSize: 15 }}>Follow the blue route line</div>
+                        )}
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                   <div className="nav-stats">
                     <div className="nav-stat">
                       <div className="nav-stat-value">{navInfo ? `${formatDistance(navInfo.remainingMeters)} · ${formatWalkTime(navInfo.remainingMeters)}` : '—'}</div>
@@ -1765,6 +1788,7 @@ export default function PublicPage() {
           locations={locations}
           route={selected}
           remainingRoute={navigating ? remainingRoute : null}
+          walkedPath={navigating ? walkedTrailRef.current : null}
           userPosition={rawGps}
           projectedPosition={navigating && navInfo?.projected ? navInfo.projected : null}
           startId={startSel?.id || null}
@@ -1797,7 +1821,7 @@ export default function PublicPage() {
           ) : (
             <div className="first-tip-card first-tip-card--expanded">
               <div className="first-tip-content">
-                <strong>Tip:</strong> Search a destination or use Start navigation.
+                <strong>Tip:</strong> Search a place, then tap Plan a walk.
               </div>
               <div className="first-tip-actions">
                 <button type="button" className="link" onClick={() => setTipMin(true)}>Minimize</button>
@@ -1848,11 +1872,11 @@ export default function PublicPage() {
         <div className="sheet-scroll">
           <div className="navigation-scale-control" role="group" aria-label="Navigation interface size">
             <span>UI size</span>
-            <button type="button" onClick={() => setNavigationScale((scale) => Math.max(0.8, Number((scale - 0.1).toFixed(1))))} disabled={navigationScale <= 0.8} aria-label="Decrease navigation interface size">−</button>
+            <button type="button" onClick={() => setNavigationScale((scale) => Math.max(0.5, Number((scale - 0.1).toFixed(1))))} disabled={navigationScale <= 0.5} aria-label="Decrease navigation interface size">−</button>
             <output aria-live="polite">{Math.round(navigationScale * 100)}%</output>
             <button type="button" onClick={() => setNavigationScale((scale) => Math.min(1.3, Number((scale + 0.1).toFixed(1))))} disabled={navigationScale >= 1.3} aria-label="Increase navigation interface size">+</button>
           </div>
-          <div className="sheet-content" style={{ zoom: navigationScale }}>{sheetBody()}</div>
+          <div className="sheet-content" style={{ zoom: navigationScale, fontSize: navigationScale < 0.8 ? `${Math.round(16 / Math.max(navigationScale, 0.5))}px` : undefined }}>{sheetBody()}</div>
         </div>
       </section>
 

@@ -26,24 +26,9 @@ export const DRONE_BOUNDS = [[13.25375, 74.78348], [13.25595, 74.78702]];
 
 const dot = (color, r = 7) => ({ radius: r, color: '#fff', weight: 2.5, fillColor: color, fillOpacity: 1 });
 
-const CATEGORY_COLORS = {
-  Academic: '#1a73e8',
-  Library: '#9334e6',
-  Food: '#f9ab00',
-  Admin: '#d93025',
-  Sports: '#188038',
-  Other: '#5f6368',
-};
-function inferCategory(loc) {
-  const text = `${loc?.name || ''} ${loc?.description || ''}`.toLowerCase();
-  if (/library|reading/.test(text)) return 'Library';
-  if (/canteen|food|cafeteria|mess|snack/.test(text)) return 'Food';
-  if (/admin|office|accounts|principal|placement/.test(text)) return 'Admin';
-  if (/sport|ground|gym|play/.test(text)) return 'Sports';
-  if (/lab|computer|engineering|block|academic|department|class/.test(text)) return 'Academic';
-  return 'Other';
-}
-function categoryColor(loc) { return CATEGORY_COLORS[inferCategory(loc)] || CATEGORY_COLORS.Other; }
+const PLACE_COLOR = '#607D8B'; // uniform color for normal building markers
+const START_COLOR = '#1e8e3e';
+const DEST_COLOR = '#d93025';
 
 /** Route lines, split wherever the recorder marked a signal gap. */
 function routeParts(route) {
@@ -61,7 +46,7 @@ function routeParts(route) {
  *   mapType: 'standard' | 'satellite' (controlled), onMapTypeChange
  */
 export default function MapView({
-  locations = [], route = null, remainingRoute = null, userPosition = null, projectedPosition = null, startId, destinationId,
+  locations = [], route = null, remainingRoute = null, walkedPath = null, userPosition = null, projectedPosition = null, startId, destinationId,
   fit = true, followMe = false, heading = null, recenterNonce = 0, fitNonce = 0, onFollowMeChange,
   onSelectLocation, onLocateMe, height, className = '',
   mapType: mapTypeProp, onMapTypeChange, defaultMapType, showMyLocation = true,
@@ -168,8 +153,8 @@ export default function MapView({
     locations.forEach((l) => {
       const isStart = l.locationId === startId;
       const isDest = l.locationId === destinationId;
-      const color = isDest ? '#d93025' : isStart ? '#188038' : categoryColor(l);
-      const marker = L.circleMarker([l.latitude, l.longitude], dot(color, isStart || isDest ? 12 : 9)).addTo(g);
+      const color = isDest ? DEST_COLOR : isStart ? START_COLOR : PLACE_COLOR;
+      const marker = L.circleMarker([l.latitude, l.longitude], dot(color, isStart || isDest ? 11 : 7)).addTo(g);
       marker.bindTooltip(l.name, { direction: 'top', offset: [0, -8] });
       if (selectRef.current) {
         marker.on('click', () => selectRef.current(l));
@@ -224,6 +209,11 @@ export default function MapView({
       if (loc) L.circleMarker([loc.latitude, loc.longitude], { radius: 8, color: '#fff', weight: 2, fillColor: '#9334e6', fillOpacity: 1 }).bindTooltip(w.name || loc.name, { direction: 'top' }).addTo(g);
     });
 
+    if (Array.isArray(walkedPath) && walkedPath.length >= 2) {
+      const wLatLngs = walkedPath.map((p) => [p.latitude, p.longitude]);
+      L.polyline(wLatLngs, { color: '#34a853', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(g);
+    }
+
     const routeKey = route ? `${route.routeId}:${(route.points || []).length}:${parts.length}:${fitNonce}` : '';
     if (route && fit && parts.length && fittedRoute.current !== routeKey) {
       fittedRoute.current = routeKey;
@@ -231,7 +221,7 @@ export default function MapView({
       try { map.current.fitBounds(L.latLngBounds(all.map((p) => [p.latitude, p.longitude])).pad(0.2), { maxZoom: 18 }); } catch { /* ignore */ }
     }
     if (!route) fittedRoute.current = '';
-  }, [ready, route, remainingRoute, fit, locations, mapType, fitNonce]);
+  }, [ready, route, remainingRoute, walkedPath, fit, locations, mapType, fitNonce]);
 
   /* Device GPS marker: always the actual fix, never a building coordinate or snapped point. */
   useEffect(() => {
@@ -253,20 +243,31 @@ export default function MapView({
     const { latitude, longitude } = userPosition;
     const poor = !(Number.isFinite(userPosition.accuracy) && userPosition.accuracy <= 30)
       || (Number.isFinite(userPosition.timestamp) && Date.now() - userPosition.timestamp > 10000);
+    const icon = L.divIcon({
+      className: 'user-loc-icon',
+      html: `<div class="user-loc-pin${poor ? ' poor' : ''}" aria-label="Current location">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="12" cy="12" r="9" fill="#1a73e8" fill-opacity="0.18"/>
+          <circle cx="12" cy="12" r="5.5" fill="#1a73e8" stroke="#ffffff" stroke-width="2.5"/>
+          <circle cx="12" cy="12" r="2" fill="#ffffff"/>
+        </svg>
+      </div>`,
+      iconSize: [40, 40], iconAnchor: [20, 20],
+    });
     if (!userMarker.current) {
-      userMarker.current = L.circleMarker([latitude, longitude], { radius: 9, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 })
-        .bindTooltip('Your GPS position', { direction: 'top', offset: [0, -8] }).addTo(map.current);
+      userMarker.current = L.marker([latitude, longitude], { icon, interactive: true, zIndexOffset: 1000 })
+        .bindTooltip('You are here', { direction: 'top', offset: [0, -10] }).addTo(map.current);
     } else {
       userMarker.current.setLatLng([latitude, longitude]);
+      userMarker.current.setIcon(icon);
     }
-    userMarker.current.setStyle({ opacity: poor ? 0.45 : 1, fillOpacity: poor ? 0.5 : 1 });
     if (Number.isFinite(userPosition.accuracy) && userPosition.accuracy > 0) {
       if (accuracyCircle.current) {
         accuracyCircle.current.setLatLng([latitude, longitude]);
         accuracyCircle.current.setRadius(userPosition.accuracy);
       } else {
         accuracyCircle.current = L.circle([latitude, longitude], {
-          radius: userPosition.accuracy, color: '#1a73e8', weight: 1, fillOpacity: 0.08,
+          radius: userPosition.accuracy, color: '#4285F4', weight: 1, fillColor: '#4285F4', fillOpacity: 0.10,
         }).addTo(map.current);
       }
     } else if (accuracyCircle.current) {
@@ -274,13 +275,13 @@ export default function MapView({
     }
     // A heading cone is drawn only when a trustworthy heading exists.
     if (Number.isFinite(heading)) {
-      const icon = L.divIcon({
+      const hIcon = L.divIcon({
         className: 'heading-cone',
-        html: `<div style="transform:rotate(${heading}deg);width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:20px solid rgba(26,115,232,0.85);transform-origin:50% 100%"></div>`,
-        iconSize: [14, 20], iconAnchor: [7, 10],
+        html: `<div style="transform:rotate(${heading}deg);width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:22px solid rgba(66,133,244,0.85);transform-origin:50% 100%;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.3))"></div>`,
+        iconSize: [16, 22], iconAnchor: [8, 18],
       });
-      if (headingMarker.current) { headingMarker.current.setLatLng([latitude, longitude]); headingMarker.current.setIcon(icon); }
-      else headingMarker.current = L.marker([latitude, longitude], { icon, interactive: false }).addTo(map.current);
+      if (headingMarker.current) { headingMarker.current.setLatLng([latitude, longitude]); headingMarker.current.setIcon(hIcon); }
+      else headingMarker.current = L.marker([latitude, longitude], { icon: hIcon, interactive: false, zIndexOffset: 900 }).addTo(map.current);
     } else if (headingMarker.current) {
       map.current.removeLayer(headingMarker.current); headingMarker.current = null;
     }

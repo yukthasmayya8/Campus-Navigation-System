@@ -29,8 +29,7 @@ function TriChip({ value, yes, no, unknown, tone = 'green' }) {
 }
 
 /**
- * Compact, repeated route facts used by both public route cards and the admin preview.
- * `detailed` adds "not verified" chips; cards stay short by showing only useful positives.
+ * Compact route facts. Unknown accessibility is omitted (not shown as "not verified").
  */
 export default function RouteFacts({ route, showDistance = true, detailed = false }) {
   const meters = routeMeters(route);
@@ -42,40 +41,20 @@ export default function RouteFacts({ route, showDistance = true, detailed = fals
     <>
       {showDistance && (
         <div className="route-card-meta">
-          {meters != null && <span title="Approximate distance from recorded GPS">📏 ≈ {formatDistance(meters)}</span>}
+          {meters != null && <span title="Approximate distance">📏 {formatDistance(meters)}</span>}
           {meters != null && <span>🚶 {formatWalkTime(meters)}</span>}
-          {turns != null && <span title="Estimated turns from route geometry">↱ {turns} turn{turns === 1 ? '' : 's'}</span>}
-          {gaps > 0 && (
-            <span className="route-meta-warn" title="The recorded line is intentionally broken at each GPS gap">
-              ⚠ {gaps} GPS gap{gaps > 1 ? 's' : ''}
-            </span>
-          )}
+          {turns != null && turns > 0 && <span>↱ {turns} turn{turns === 1 ? '' : 's'}</span>}
+          {gaps > 0 && <span className="route-meta-warn">⚠ GPS gap</span>}
         </div>
       )}
       <div className="route-chips">
-        <TriChip
-          value={route?.hasStairs}
-          yes="Stairs"
-          no="Step-free"
-          unknown={detailed ? 'Stairs not verified' : null}
-          tone="red"
-        />
-        <TriChip
-          value={route?.hasRamp}
-          yes="Ramp"
-          no={detailed ? 'No ramp' : ''}
-          unknown={detailed ? 'Ramp not verified' : null}
-        />
-        <TriChip
-          value={route?.isCovered}
-          yes="Covered"
-          no={detailed ? 'Open air' : ''}
-          unknown={detailed ? 'Cover not verified' : null}
-        />
+        <TriChip value={route?.hasStairs} yes="Stairs" no="Step-free" unknown={null} tone="red" />
+        <TriChip value={route?.hasRamp} yes="Ramp" no={detailed ? 'No ramp' : ''} unknown={null} />
+        <TriChip value={route?.isCovered} yes="Covered" no={detailed ? 'Open air' : ''} unknown={null} />
         {route?.waypoints?.length > 0 && (
           <span className="chip blue">Via {route.waypoints.length} stop{route.waypoints.length > 1 ? 's' : ''}</span>
         )}
-        {route?.reversed && <span className="chip amber">Reverse</span>}
+        {route?.reversed && <span className="chip amber">Reverse direction</span>}
       </div>
     </>
   );
