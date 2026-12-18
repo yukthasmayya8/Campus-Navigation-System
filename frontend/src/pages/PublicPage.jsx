@@ -128,6 +128,7 @@ export default function PublicPage() {
   const watchId = useRef(null);
   const simRef = useRef(null);
   const walkedTrailRef = useRef([]);
+  const autoFindRef = useRef(false);
   const tracker = useRef(null);
   const reqSeq = useRef(0);
   const posRef = useRef(null); // last raw device fix, used only for map recentering
@@ -830,17 +831,19 @@ export default function PublicPage() {
       const tooInaccurate = !Number.isFinite(accuracy) || accuracy > 100;
       const dist = nearest ? Math.round(haversine(fix, nearest)) : null;
       const tooFar = Number.isFinite(dist) && dist > 1500;
-      if (nearest && !tooInaccurate && !tooFar) {
+      if (nearest) {
         setSourceMode('auto');
         setStartSel(itemFor(nearest));
-        setNotice(`Location detected. Start set to nearest building: ${nearest.name} (about ${formatDistance(dist)} away). You can change it.`);
+        if (tooFar) {
+          setNotice(`You seem far from campus (~${formatDistance(dist)}). Start set to ${nearest.name}. You can change it.`);
+        } else if (tooInaccurate) {
+          setNotice(`GPS is weak. Start set to ${nearest.name}. You can change it.`);
+        } else {
+          setNotice(`Start: ${nearest.name} (${formatDistance(dist)} away).`);
+        }
       } else {
         setStartSel(null);
-        if (tooFar) {
-          setNotice(`Your current GPS location appears far from campus (about ${formatDistance(dist)} from the nearest building). Please select your starting building manually.`);
-        } else {
-          setNotice('GPS location is not accurate enough to pick a building automatically. Please select your starting building manually.');
-        }
+        setNotice('Could not detect a nearby building. Please select start manually.');
       }
     } catch (e) {
       const msg = e?.message || 'Could not get your location. Pick a starting building manually.';
@@ -969,6 +972,14 @@ export default function PublicPage() {
 
   const sameChoice = startSel && destSel && String(startSel.id) === String(destSel.id);
   const canFind = startSel && destSel && !sameChoice && !busy;
+  useEffect(() => {
+    if (!autoFindRef.current) return;
+    if (startSel && destSel && !sameChoice && !busy && !routes && !selected && !navigating) {
+      autoFindRef.current = false;
+      setConfirmNav(false);
+      findRoutes();
+    }
+  }, [startSel?.id, destSel?.id, sameChoice, busy, !!routes, !!selected, navigating]);
   const selectedHasGap = selected ? splitAtTimeGaps(selected.points || []).length > 1 : false;
   const remainingRoute = useMemo(() => {
     if (!navigating || !selected || !navInfo?.projected || !Array.isArray(selected.points) || selected.points.length < 2) return null;
@@ -1023,10 +1034,8 @@ export default function PublicPage() {
     const nearest = nearestBuildings[0];
     if (!nearest) return;
     const confidence = gpsConfidence(rawGps);
-    const accuracy = Number(rawGps?.accuracy);
-    const tooInaccurate = confidence === 'unavailable' || confidence === 'stale' || confidence === 'low' || (Number.isFinite(accuracy) && accuracy > 100);
-    const tooFar = Number.isFinite(nearest.distanceMeters) && nearest.distanceMeters > 1500;
-    if (tooInaccurate || tooFar) return; // don't auto-select from unreliable/off-campus GPS
+    if (confidence === 'unavailable' || confidence === 'stale') return;
+    // Even if far/inaccurate, pick nearest building so navigation can proceed.
     setStartSel((prev) => (prev && String(prev.id) === String(nearest.locationId) ? prev : itemFor(nearest)));
   }, [sourceMode, navigating, nearestBuildings, rawGps]);
   const detailsOpen = detailsId != null;
@@ -1134,23 +1143,12 @@ export default function PublicPage() {
                 setDestSel(item);
                 setLanded(true);
                 setSheet('half');
-                setConfirmNav(true);
                 setPlannerMode('quick');
                 setSourceMode('auto');
-                try {
-                  if (!rawGps && navigator.permissions?.query) {
-                    const p = await navigator.permissions.query({ name: 'geolocation' });
-                    if (p.state === 'granted') {
-                      const { fix, warning } = await captureBestPosition();
-                      setRawGps(fix);
-                      posRef.current = fix;
-                      const building = observeBuilding(fix);
-                      const confidence = gpsConfidence(fix);
-                      setGpsState(classifyGpsState(building, confidence, 'unknown'));
-                      if (warning) setGpsNote(warning);
-                    }
-                  }
-                } catch { /* user can still choose start manually */ }
+                setConfirmNav(false);
+                autoFindRef.current = true;
+                // Auto-detect current location as start (user gesture from selection).
+                setTimeout(() => { useMyLocation(); }, 0);
               }}
               fetchItems={fetchSuggestions}
               placeholder="Search a building..."
@@ -1248,7 +1246,7 @@ export default function PublicPage() {
                 <button type="button" className="link" onClick={() => setPlannerMode('full')}>Full navigation</button>
               </div>
 
-              <label htmlFor="dest-quick" style={{ fontWeight: 600 }}>Where do you want to go?</label>
+              <label htmlFor="dest-quick" style={{ fontWeight: 600 }}>Where to?</label>
               <SearchBox
                 id="dest-quick"
                 value={destSel}
@@ -1256,24 +1254,13 @@ export default function PublicPage() {
                   if (!item) return;
                   resetPlanning();
                   setDestSel(item);
-                  setConfirmNav(true);
                   setSourceMode('auto');
-                  try {
-                    if (!rawGps && navigator.permissions?.query) {
-                      const p = await navigator.permissions.query({ name: 'geolocation' });
-                      if (p.state === 'granted') {
-                        const { fix, warning } = await captureBestPosition();
-                        setRawGps(fix); posRef.current = fix;
-                        const building = observeBuilding(fix);
-                        const confidence = gpsConfidence(fix);
-                        setGpsState(classifyGpsState(building, confidence, 'unknown'));
-                        if (warning) setGpsNote(warning);
-                      }
-                    }
-                  } catch { /* manual fallback */ }
+                  setConfirmNav(false);
+                  autoFindRef.current = true;
+                  setTimeout(() => { useMyLocation(); }, 0);
                 }}
                 fetchItems={fetchSuggestions}
-                placeholder="Search destination or use voice?"
+                placeholder="Search destination..."
               />
 
               <label style={{ fontWeight: 600, marginTop: 4 }}>Start (auto-detected)</label>
