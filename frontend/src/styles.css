@@ -801,3 +801,50 @@ button, .chip-btn, .route-card, .building-card { touch-action: manipulation; }
   .header-actions { gap: 6px; }
   .sheet-scroll { padding: 2px 10px calc(72px + env(safe-area-inset-bottom)); }
 }
+
+/* Compact navigation UI */
+.nav-compact { gap: 8px; }
+.nav-hero { background: #f8fbff; border: 1px solid #dbe7ff; border-radius: 14px; padding: 12px; }
+.nav-hero.weak { background: #fff8e6; border-color: #f3d78a; }
+.nav-hero.imminent { border-color: #1a73e8; box-shadow: 0 0 0 2px rgba(26,115,232,0.12); }
+.nav-hero-top { display: flex; gap: 12px; align-items: flex-start; }
+.nav-turn-icon { font-size: 30px; line-height: 1; min-width: 36px; text-align: center; padding-top: 2px; }
+.nav-turn-main { flex: 1; min-width: 0; }
+.nav-turn-label { font-weight: 800; font-size: 18px; line-height: 1.2; color: #1f2937; }
+.nav-turn-sub { font-size: 13px; color: #4b5563; margin-top: 2px; }
+.nav-turn-nextlandmark { font-size: 12px; color: #374151; margin-top: 4px; }
+.nav-hero-stats { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin-top: 10px; }
+.nav-hero-stat { background: #fff; border: 1px solid #e6ebf2; border-radius: 10px; padding: 8px 6px; text-align: center; }
+.nav-hero-value { font-size: 20px; font-weight: 800; color: #111827; line-height: 1.1; }
+.nav-hero-label { font-size: 11px; color: #6b7280; margin-top: 3px; }
+.nav-gps-warn { margin-top: 8px; font-size: 12px; color: #8a5a00; }
+.nav-imminent { margin-top: 8px; font-size: 12px; font-weight: 700; color: #0b57d0; }
+.nav-offroute-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.nav-offroute-actions button { width: auto; flex: 1; min-width: 120px; }
+.nav-quick-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.nav-quick-controls button { width: auto; font-size: 12px; padding: 8px 10px; min-height: 36px; }
+.nav-voice-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+.nav-voice-row select, .nav-voice-row button { width: auto; font-size: 12px; padding: 6px 8px; min-height: 34px; }
+.nav-voice-label { font-weight: 600; color: #374151; }
+.nav-details { background: #fafafa; border: 1px solid #eceff3; border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.nav-detail-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; align-items: flex-start; }
+.nav-detail-row > span:first-child { color: #6b7280; }
+.arrived-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; justify-content: center; }
+.arrived-actions button { width: auto; min-width: 140px; }
+
+/* Heading-up mode: counter-rotate tooltips for readability */
+.heading-up .leaflet-tooltip { transform-origin: center; }
+.heading-up .user-loc-icon, .heading-up .heading-cone { /* icons are positioned by leaflet; inner content can be counter-rotated via CSS variable */ }
+.user-loc-pin { width: 40px; height: 40px; transition: transform 0.2s; }
+.user-loc-pin.poor { filter: grayscale(0.3) brightness(0.95); }
+
+/* Make bottom sheet less tall during navigation */
+@media (max-width: 900px) {
+  .nav-hero-value { font-size: 18px; }
+  .nav-turn-label { font-size: 16px; }
+  .nav-quick-controls button { flex: 1; min-width: 70px; }
+}
+.user-loc-pin { position: relative; width: 44px; height: 44px; }
+.user-loc-pulse { position:absolute; left:50%; top:50%; width:44px; height:44px; margin:-22px 0 0 -22px; border-radius:50%; background: rgba(26,115,232,0.22); animation: userPulse 1.8s ease-out infinite; }
+.user-loc-pin.poor .user-loc-pulse { background: rgba(120,120,120,0.18); animation-duration: 2.6s; }
+@keyframes userPulse { 0% { transform: scale(0.7); opacity: 0.9; } 100% { transform: scale(1.9); opacity: 0; } }

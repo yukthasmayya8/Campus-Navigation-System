@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import MapView from '../components/MapView.jsx';
 import { LocationPicker } from '../components/MapView.jsx';
@@ -120,6 +120,8 @@ export default function PublicPage() {
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
   const [cache, setCache] = useState({ syncedAt: null, routes: 0 });
   const [followMe, setFollowMe] = useState(true);
+  const [headingUp, setHeadingUp] = useState(false);
+  const [navDetailsOpen, setNavDetailsOpen] = useState(false);
   const [reroute, setReroute] = useState(null);
   const [recenterNonce, setRecenterNonce] = useState(0);
   const [fitNonce, setFitNonce] = useState(0);
@@ -162,11 +164,13 @@ export default function PublicPage() {
     if (!navigating || !voicePref.enabled) return;
     if (navInfo?.arrived && !spokenRef.current.arrived) {
       spokenRef.current.arrived = true;
-      speakPhrase('arrived', voicePref.lang);
+      if (navigator?.vibrate) try { navigator.vibrate([80, 60, 120]); } catch {}
+      speakPhrase('arrived', voicePref.lang, { rate: voicePref.rate ?? 0.95 });
     }
     if (navInfo?.offPath && !spokenRef.current.offPath) {
       spokenRef.current.offPath = true;
-      speakPhrase('offPath', voicePref.lang);
+      if (navigator?.vibrate) try { navigator.vibrate([40, 30, 40]); } catch {}
+      speakPhrase('offPath', voicePref.lang, { rate: voicePref.rate ?? 0.95 });
     }
     if (!navInfo?.offPath) spokenRef.current.offPath = false;
   }, [navInfo, navigating, voicePref]);
@@ -193,24 +197,32 @@ export default function PublicPage() {
     };
     let key = '';
     let text = '';
+    let vibrate = false;
     if (next.type === 'arrive') {
-      if (d <= 25 && !navInfo?.arrived) {
+      if (d <= 20 && !navInfo?.arrived) {
         key = `arrive-near-${selected?.routeId || ''}`;
         text = voicePref.lang === 'kn' ? 'ನೀವು ಗಮ್ಯಸ್ಥಾನಕ್ಕೆ ಹತ್ತಿರದಲ್ಲಿದ್ದೀರಿ.' : 'You are near your destination.';
+        vibrate = d <= 10;
       }
     } else if (next.type !== 'start' && next.type !== 'straight') {
       const label = turnLabel(next.type, voicePref.lang);
-      if (d <= 60 && d > 20) {
+      if (d <= 45 && d > 18) {
         key = `soon-${next.type}-${Math.round(next.at)}`;
         text = voicePref.lang === 'kn' ? `${Math.round(d)} ಮೀಟರ್ ನಂತರ, ${label}.` : `In ${Math.round(d)} meters, ${label.toLowerCase()}.`;
-      } else if (d <= 20) {
+      } else if (d <= 18 && d > 8) {
+        key = `near-${next.type}-${Math.round(next.at)}`;
+        text = voicePref.lang === 'kn' ? `ಸಿದ್ಧರಾಗಿ, ${Math.round(d)} ಮೀಟರ್ ನಂತರ ${label}.` : `Get ready, ${Math.round(Math.max(10, d))} meters, ${label.toLowerCase()}.`;
+        vibrate = true;
+      } else if (d <= 8) {
         key = `now-${next.type}-${Math.round(next.at)}`;
         text = voicePref.lang === 'kn' ? `ಈಗ ${label}.` : `${label} now.`;
+        vibrate = true;
       }
     }
     if (key && key !== spokenRef.current.lastTurnKey) {
       spokenRef.current.lastTurnKey = key;
-      speakText(text, voicePref.lang, { interrupt: false });
+      if (vibrate && navigator?.vibrate) try { navigator.vibrate([60, 40, 60]); } catch {}
+      speakText(text, voicePref.lang, { interrupt: false, rate: voicePref.rate ?? 0.95 });
     }
   }, [navigating, voicePref, navCue, navInfo?.arrived, navInfo?.weakSignal, rawGps?.accuracy, selected?.routeId]);
 
@@ -649,7 +661,7 @@ export default function PublicPage() {
       setReroute(null);
       walkedTrailRef.current = [];
       spokenRef.current = { arrived: false, offPath: false, lastTurnKey: '' };
-      if (voicePref.enabled) speakPhrase('start', voicePref.lang);
+      if (voicePref.enabled) speakPhrase('start', voicePref.lang, { rate: voicePref.rate ?? 0.95 });
       rerouteCooldown.current = 0;
       setNavigating(true);
       navigatingRef.current = true;
@@ -1587,181 +1599,143 @@ export default function PublicPage() {
         )}
 
         {navigating && selected && (
-          <div className="stack sm">
+          <div className="stack sm nav-compact">
             {navInfo?.arrived ? (
               <div className="arrived-screen">
-                <div className="arrived-icon">🎉</div>
-                <div className="arrived-title">You've arrived! 🎉</div>
-                <div className="arrived-sub">Great walk — welcome to {destLoc?.name || destSel?.label}</div>
-                <button type="button" className="primary" style={{ marginTop: 14 }} onClick={() => { stopNav(); setSelected(null); setRoutes(null); setNotice(''); }}>
-                  Plan another route
-                </button>
+                <div className="arrived-icon">??</div>
+                <div className="arrived-title">You've arrived!</div>
+                <div className="arrived-sub">Welcome to {destLoc?.name || destSel?.label}. You followed a recorded campus route.</div>
+                <div className="arrived-actions">
+                  <button type="button" className="primary" onClick={() => { stopNav(); setSelected(null); setRoutes(null); setNotice(''); }}>Plan another route</button>
+                  <button type="button" className="secondary" onClick={() => { setIssueOpen(true); setIssueForm((f) => ({ ...f, category: 'Other issue', description: `Route feedback (${selected?.routeName || 'route'}): ` })); }}>Rate / Report issue</button>
+                </div>
               </div>
             ) : (
               <>
-                <div className="nav-panel">
-                  {(() => {
-                    const acc = Number(rawGps?.accuracy);
-                    const poorGps = !Number.isFinite(acc) || acc > 35;
-                    const indoorsLike = poorGps || navInfo?.weakSignal || (navInfo?.offPath && acc > 25);
-                    const next = navCue?.next;
-                    return (
-                      <div className="route-card" style={{ padding: 12, marginBottom: 8, background: indoorsLike ? '#fff8e6' : '#f8fbff' }}>
-                        {indoorsLike && (
-                          <div style={{ fontSize: 12, color: '#8a5a00', marginBottom: 8 }}>
-                            GPS weak{Number.isFinite(acc) ? ` (±${Math.round(acc)} m)` : ''}. Follow the blue route line on the map.
+                {(() => {
+                  const acc = Number(rawGps?.accuracy);
+                  const poorGps = !Number.isFinite(acc) || acc > 35;
+                  const indoorsLike = poorGps || navInfo?.weakSignal || (navInfo?.offPath && acc > 25);
+                  const next = navCue?.next;
+                  const nextLabel = next?.label || ({straight:'Continue straight',slight_right:'Bear right',slight_left:'Bear left',right:'Turn right',left:'Turn left',sharp_right:'Sharp right',sharp_left:'Sharp left',arrive:'Arrive at destination',start:'Follow the route'})[next?.type] || 'Follow the blue route line';
+                  const nearTurn = next && next.type !== 'arrive' && next.type !== 'straight' && Number.isFinite(navCue?.distanceToNext) && navCue.distanceToNext <= 18;
+                  return (
+                    <div className={`nav-hero${indoorsLike ? ' weak' : ''}${nearTurn ? ' imminent' : ''}`}>
+                      <div className="nav-hero-top">
+                        <div className="nav-turn-icon" aria-hidden="true">{next?.icon || '?'}</div>
+                        <div className="nav-turn-main">
+                          <div className="nav-turn-label">{nextLabel}</div>
+                          <div className="nav-turn-sub">
+                            {next?.type === 'arrive'
+                              ? `To ${destSel?.label || destLoc?.name || 'destination'}`
+                              : `${formatTurnDistance(navCue?.distanceToNext)} ? ${formatDistance(navCue?.distanceToNext)}`}
                           </div>
-                        )}
-                        {next ? (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                            <div style={{ fontSize: 28, lineHeight: 1, minWidth: 32, textAlign: 'center' }} aria-hidden="true">{next.icon || '↑'}</div>
-                            <div style={{ flex: 1 }}>
-                              <div style={{ fontWeight: 700, fontSize: 16 }}>
-                                {next.label || ({straight:'Continue straight',slight_right:'Bear right',slight_left:'Bear left',right:'Turn right',left:'Turn left',sharp_right:'Sharp right',sharp_left:'Sharp left',arrive:'Arrive at destination',start:'Follow the route'})[next.type] || 'Follow the route'}
-                              </div>
-                              <div className="muted" style={{ fontSize: 12 }}>
-                                {next.type === 'arrive' ? `To ${destSel?.label || 'destination'}` : `${formatTurnDistance(navCue?.distanceToNext)} (${formatDistance(navCue?.distanceToNext)})`}
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <div style={{ fontWeight: 700, fontSize: 15 }}>Follow the blue route line</div>
-                        )}
+                          <div className="nav-turn-nextlandmark">Next: <strong>{nextWaypoint || destSel?.label || destLoc?.name || 'destination'}</strong></div>
+                        </div>
                       </div>
-                    );
-                  })()}
-                  <div className="nav-stats">
-                    <div className="nav-stat">
-                      <div className="nav-stat-value">{navInfo ? `${formatDistance(navInfo.remainingMeters)} · ${formatWalkTime(navInfo.remainingMeters)}` : '—'}</div>
-                      <div className="nav-stat-label">Remaining on route</div>
+                      <div className="nav-hero-stats">
+                        <div className="nav-hero-stat">
+                          <div className="nav-hero-value">{navInfo ? formatDistance(navInfo.remainingMeters) : '?'}</div>
+                          <div className="nav-hero-label">Remaining</div>
+                        </div>
+                        <div className="nav-hero-stat">
+                          <div className="nav-hero-value">{navInfo ? formatWalkTime(navInfo.remainingMeters) : '?'}</div>
+                          <div className="nav-hero-label">ETA</div>
+                        </div>
+                        <div className="nav-hero-stat">
+                          <div className="nav-hero-value">{navInfo ? formatDistance(navInfo.distanceFromPath) : '?'}</div>
+                          <div className="nav-hero-label">Off path</div>
+                        </div>
+                      </div>
+                      {indoorsLike && <div className="nav-gps-warn">GPS weak{Number.isFinite(acc) ? ` (?${Math.round(acc)} m)` : ''}. Keep following the blue line.</div>}
+                      {nearTurn && <div className="nav-imminent">Prepare for turn</div>}
                     </div>
-                    <div className="nav-stat">
-                      <div className="nav-stat-value">{navInfo ? formatDistance(navInfo.distanceFromPath) : '—'}</div>
-                      <div className="nav-stat-label">From path</div>
+                  );
+                })()}
+
+                {navInfo?.offPath && (
+                  <div className="alert warn nav-offroute">
+                    <div><strong>You're off the recorded path.</strong> Return to the blue line, or recalculate from your GPS position.</div>
+                    <div className="nav-offroute-actions">
+                      <button type="button" className="primary" onClick={routeFromMyLocation} disabled={locatingMe}>{locatingMe ? 'Recalculating?' : 'Back to path'}</button>
+                      <button type="button" className="secondary" onClick={() => { setFollowMe(true); setRecenterNonce((n) => n + 1); }}>Recenter</button>
                     </div>
                   </div>
-                  <div className="nav-next" style={{ justifyContent: 'space-between' }}>
-                    <span><strong>Destination</strong></span>
-                    <span>{destSel?.label || destLoc?.name || '—'}</span>
+                )}
+
+                {selectedHasGap && (
+                  <div className="alert warn" style={{ marginBottom: 8 }}>
+                    GPS gap in this recording. The line is broken on purpose?follow landmarks and rejoin the line.
                   </div>
-                  <div className="nav-next" style={{ justifyContent: 'space-between' }}>
-                    <span><strong>Route total</strong></span>
-                    <span>{formatDistance(selected.distanceMeters)}</span>
-                  </div>
-                  <div className="nav-next" style={{ justifyContent: 'space-between' }}>
-                    <span><strong>Start</strong></span>
-                    <span>{navSourceLabel}</span>
-                  </div>
-                  {rawGps && (
-                    <div className="nav-next" style={{ justifyContent: 'space-between' }}>
-                      <span><strong>GPS accuracy</strong></span>
-                      <span><span className={`gps-dot ${Number.isFinite(rawGps.accuracy) && rawGps.accuracy <= 30 ? 'good' : 'poor'}`} /> {Number.isFinite(rawGps.accuracy) ? `${Math.round(rawGps.accuracy)} m` : 'unknown'}</span>
-                    </div>
-                  )}
-                  <div className="nav-next" style={{ justifyContent: 'space-between' }}>
-                     <span><strong>GPS quality</strong></span>
-                     <span><span className={`gps-dot ${gpsState === 'high' || gpsState === 'moderate' ? 'good' : 'poor'}`} /> {gpsState === 'high' ? 'High' : gpsState === 'moderate' ? 'Moderate' : gpsState === 'recovering' ? 'Recovering' : 'Low'}</span>
-                   </div>
-                   {headingInfo.heading != null ? (
-                     <div className="nav-next" style={{ justifyContent: 'space-between' }}>
-                       <span><strong>Heading</strong></span>
-                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                         <span className="compass-rose" aria-hidden="true">
-                           <span style={{ display: 'inline-block', transform: `rotate(${headingInfo.heading}deg)` }}>▲</span>
-                         </span>
-                         {Math.round(headingInfo.heading)}° · {headingInfo.source === 'gps_course' ? 'GPS course' : 'Device compass'}
-                       </span>
-                     </div>
-                   ) : compass.supported ? (
-                     <button type="button" className="link" style={{ textAlign: 'left' }} onClick={compass.requestPermission}>
-                       Enable compass heading
-                     </button>
-                   ) : null}
-                   {speechSupported() && (
-                     <div className="nav-next" style={{ justifyContent: 'space-between' }}>
-                       <span><strong>Spoken guidance</strong></span>
-                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                         <select
-                           aria-label="Spoken guidance language"
-                           value={voicePref.lang}
-                           onChange={(e) => setVoicePref((v) => ({ ...v, lang: e.target.value }))}
-                           style={{ width: 'auto', fontSize: 12, padding: '4px 6px' }}
-                         >
-                           <option value="en">English</option>
-                           <option value="kn">ಕನ್ನಡ</option>
-                         </select>
-                         <button type="button" className={voicePref.enabled ? 'secondary' : ''} style={{ width: 'auto', fontSize: 12 }} onClick={() => setVoicePref((v) => ({ ...v, enabled: !v.enabled }))}>
-                           {voicePref.enabled ? '🔊 On' : '🔇 Off'}
-                         </button>
-                       </span>
-                     </div>
-                   )}
-                   {rawGps && <div className="nav-next mono" style={{ fontSize: 11 }}>Device GPS: {formatFixLine(rawGps)}</div>}
-                  <div className="nav-next mono" style={{ fontSize: 11 }}>GPS state: {gpsState}</div>
-                  {filteredGps && <div className="nav-next mono" style={{ fontSize: 11 }}>Route fix: {formatFixLine(filteredGps)}</div>}
-                  {navInfo?.projected && (
-                    <div className="nav-next mono" style={{ fontSize: 11 }}>
-                      Projected on route: {Number(navInfo.projected.latitude).toFixed(6)}, {Number(navInfo.projected.longitude).toFixed(6)}
-                    </div>
-                  )}
-                  {nextWaypoint && <div className="nav-next"><span>➡</span><span>Next: <strong>{nextWaypoint}</strong></span></div>}
-                  {upcomingWaypoints.length > 1 && (
-                    <div className="nav-next" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
-                      <span><strong>Upcoming stops</strong></span>
-                      <span style={{ fontSize: 12 }}>{upcomingWaypoints.map((w) => w.name).join(' → ')}</span>
-                    </div>
-                  )}
-                  {navInfo?.offPath && (
-                    <div className="alert info" style={{ marginBottom: 9 }}>
-                      <div>You’re a little off the recorded path. Your route is unchanged — keep following or recalculate from here.</div>
-                      <button type="button" className="primary" style={{ marginTop: 10 }} onClick={routeFromMyLocation} disabled={locatingMe}>
-                        {locatingMe ? 'Recalculating…' : 'Recalculate from here'}
+                )}
+                {gpsNote && <div className="alert warn" style={{ marginBottom: 8 }}>{gpsNote}</div>}
+                {reroute && (
+                  <div className="alert info" style={{ marginBottom: 8 }}>
+                    <div>{reroute.message}</div>
+                    {reroute.candidate && (
+                      <button type="button" className="secondary" style={{ marginTop: 8, width: '100%', fontSize: 12 }} onClick={confirmReroute}>
+                        Switch to verified path (? {formatDistance(reroute.candidate.distance)})
                       </button>
-                    </div>
-                  )}
-                  {selectedHasGap && (
-                    <div className="alert warn" style={{ marginBottom: 9 }}>
-                      This route has a recorded GPS gap. The line is intentionally broken; use the visible landmarks and join the continuation on the map.
-                    </div>
-                  )}
-                  {gpsNote && <div className="alert warn" style={{ marginBottom: 9 }}>{gpsNote}</div>}
-                  {reroute && (
-                    <div className="alert info" style={{ marginBottom: 9 }}>
-                      <div>{reroute.message}</div>
-                      {reroute.candidate && (
-                        <button
-                          type="button"
-                          className="secondary"
-                          style={{ marginTop: 8, width: '100%', fontSize: 12 }}
-                          onClick={confirmReroute}
-                        >
-                          Switch to verified path (≈ {formatDistance(reroute.candidate.distance)})
-                        </button>
-                      )}
-                      <button type="button" className="link" style={{ marginTop: 6 }} onClick={() => setReroute(null)}>Keep current route</button>
-                    </div>
-                  )}
-                  {!rawGps && !gpsNote && <div className="alert info">Waiting for your first GPS fix…</div>}
-                  <button type="button" onClick={retryGps} disabled={locatingMe} style={{ width: 'auto', fontSize: 12, marginTop: 6 }}>
-                    {locatingMe ? 'Retrying…' : 'Retry GPS'}
-                  </button>
-                  <div className="nav-actions">
-                    <button type="button" onClick={stopNav}>Stop</button>
-                    <button type="button" className={followMe ? 'secondary' : ''} onClick={() => setFollowMe((f) => !f)}>
-                      {followMe ? 'Following' : 'Follow me'}
-                    </button>
-                    <button type="button" onClick={() => { setFollowMe(true); setRecenterNonce((n) => n + 1); setNotice('Map recentered on your GPS position.'); }}>Recenter</button>
+                    )}
+                    <button type="button" className="link" style={{ marginTop: 6 }} onClick={() => setReroute(null)}>Keep current route</button>
                   </div>
+                )}
+
+                <div className="nav-quick-controls">
+                  <button type="button" className={headingUp ? 'secondary' : ''} onClick={() => setHeadingUp((v) => !v)} title="Rotate map with your direction">{headingUp ? '?? Heading up' : '?? North up'}</button>
+                  <button type="button" className={followMe ? 'secondary' : ''} onClick={() => setFollowMe((f) => !f)}>{followMe ? 'Following' : 'Follow me'}</button>
+                  <button type="button" onClick={() => { setFollowMe(true); setRecenterNonce((n) => n + 1); }}>Recenter</button>
+                  <button type="button" onClick={() => setNavDetailsOpen((v) => !v)}>{navDetailsOpen ? 'Hide details' : 'Details'}</button>
                 </div>
-                <p className="muted" style={{ fontSize: 12 }}>
-                  {backgroundHint()} {wakeLockHint()} Routes are never switched automatically; a verified alternative requires your confirmation.
-                </p>
+
+                {speechSupported() && (
+                  <div className="nav-voice-row">
+                    <label className="nav-voice-label">Voice</label>
+                    <select aria-label="Spoken guidance language" value={voicePref.lang} onChange={(e) => setVoicePref((v) => ({ ...v, lang: e.target.value }))}>
+                      <option value="en">English</option>
+                      <option value="kn">?????</option>
+                    </select>
+                    <select aria-label="Speech speed" value={String(voicePref.rate ?? 0.95)} onChange={(e) => setVoicePref((v) => ({ ...v, rate: Number(e.target.value) }))}>
+                      <option value="0.85">Slow</option>
+                      <option value="0.95">Normal</option>
+                      <option value="1.1">Fast</option>
+                    </select>
+                    <button type="button" className={voicePref.enabled ? 'secondary' : ''} onClick={() => setVoicePref((v) => ({ ...v, enabled: !v.enabled }))}>{voicePref.enabled ? '?? On' : '?? Off'}</button>
+                  </div>
+                )}
+
+                {navDetailsOpen && (
+                  <div className="nav-details">
+                    <div className="nav-detail-row"><span>Destination</span><strong>{destSel?.label || destLoc?.name || '?'}</strong></div>
+                    <div className="nav-detail-row"><span>Next landmark</span><strong>{nextWaypoint || destSel?.label || '?'}</strong></div>
+                    <div className="nav-detail-row"><span>Route total</span><span>{formatDistance(selected.distanceMeters)}</span></div>
+                    <div className="nav-detail-row"><span>Start</span><span>{navSourceLabel}</span></div>
+                    <div className="nav-detail-row"><span>GPS accuracy</span><span><span className={`gps-dot ${Number.isFinite(rawGps?.accuracy) && rawGps.accuracy <= 30 ? 'good' : 'poor'}`} /> {Number.isFinite(rawGps?.accuracy) ? `${Math.round(rawGps.accuracy)} m` : 'unknown'}</span></div>
+                    <div className="nav-detail-row"><span>GPS quality</span><span><span className={`gps-dot ${gpsState === 'high' || gpsState === 'moderate' ? 'good' : 'poor'}`} /> {gpsState === 'high' ? 'High' : gpsState === 'moderate' ? 'Moderate' : gpsState === 'recovering' ? 'Recovering' : 'Low'}</span></div>
+                    {headingInfo.heading != null ? (
+                      <div className="nav-detail-row"><span>Heading</span><span>{Math.round(headingInfo.heading)}? ? {headingInfo.source === 'gps_course' ? 'GPS' : 'Compass'}</span></div>
+                    ) : compass.supported ? (
+                      <button type="button" className="link" style={{ textAlign: 'left' }} onClick={compass.requestPermission}>Enable compass heading</button>
+                    ) : null}
+                    {upcomingWaypoints.length > 1 && <div className="nav-detail-row"><span>Upcoming</span><span style={{ fontSize: 12 }}>{upcomingWaypoints.map((w) => w.name).join(' ? ')}</span></div>}
+                    {rawGps && <div className="nav-detail-row mono" style={{ fontSize: 11 }}><span>Device GPS</span><span>{formatFixLine(rawGps)}</span></div>}
+                    {filteredGps && <div className="nav-detail-row mono" style={{ fontSize: 11 }}><span>Route fix</span><span>{formatFixLine(filteredGps)}</span></div>}
+                    <div className="nav-detail-row mono" style={{ fontSize: 11 }}><span>GPS state</span><span>{gpsState}</span></div>
+                    <button type="button" onClick={retryGps} disabled={locatingMe} style={{ width: 'auto', fontSize: 12, marginTop: 4 }}>{locatingMe ? 'Retrying?' : 'Retry GPS'}</button>
+                  </div>
+                )}
+
+                <div className="nav-actions">
+                  <button type="button" onClick={stopNav}>Stop</button>
+                  <button type="button" className="secondary" onClick={() => { setIssueOpen(true); setIssueForm((f) => ({ ...f, category: 'Other issue', description: `Navigation issue (${selected?.routeName || 'route'}): ` })); }}>Report issue</button>
+                </div>
+                <p className="muted" style={{ fontSize: 11, margin: '4px 0 0' }}>{backgroundHint()}</p>
               </>
             )}
           </div>
         )}
 
-        {!online && <div className="alert warn">You are offline. Locations and routes saved on this device are shown; live GPS still works and no rerouting is performed.</div>}
+        {!online && <div className="alert warn">Offline. Saved routes/places still work. GPS may still work outdoors.</div>}
         {notice && <div className="alert info">{notice}</div>}
         {loadError && (
           <div className="alert error">
@@ -1798,7 +1772,7 @@ export default function PublicPage() {
     <div className="public-page">
       <div className="map-stage">
         <MapView
-          locations={locations}
+          locations={navigating ? locations.filter((l) => l.locationId === startSel?.id || l.locationId === destSel?.id || (selected?.waypoints || []).some((w) => w.locationId === l.locationId)) : locations}
           route={selected}
           remainingRoute={navigating ? remainingRoute : null}
           walkedPath={navigating ? walkedTrailRef.current : null}
@@ -1808,6 +1782,7 @@ export default function PublicPage() {
           destinationId={destSel?.id || null}
           followMe={followMe}
           heading={navigating ? headingInfo.heading : null}
+          headingUp={navigating && headingUp}
           recenterNonce={recenterNonce}
           fitNonce={fitNonce}
           onFollowMeChange={setFollowMe}
@@ -2001,3 +1976,4 @@ export default function PublicPage() {
     </div>
   );
 }
+

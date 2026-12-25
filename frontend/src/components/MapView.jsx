@@ -47,7 +47,7 @@ function routeParts(route) {
  */
 export default function MapView({
   locations = [], route = null, remainingRoute = null, walkedPath = null, userPosition = null, projectedPosition = null, startId, destinationId,
-  fit = true, followMe = false, heading = null, recenterNonce = 0, fitNonce = 0, onFollowMeChange,
+  fit = true, followMe = false, heading = null, headingUp = false, recenterNonce = 0, fitNonce = 0, onFollowMeChange,
   onSelectLocation, onLocateMe, height, className = '',
   mapType: mapTypeProp, onMapTypeChange, defaultMapType, showMyLocation = true,
 }) {
@@ -192,10 +192,10 @@ export default function MapView({
 
     const parts = routeParts(route);
     if (remainingRoute) {
-      drawParts(route, { color: '#9aa0a6', outerW: 10, outerO: 0.12, innerW: 6, innerO: 0.45, dashW: 2, dashO: 0.35 });
-      drawParts(remainingRoute, { color: '#0b57d0', outerW: 12, outerO: 0.22, innerW: 8, innerO: 1, dashW: 3, dashO: 0.75 });
+      drawParts(route, { color: '#9aa0a6', outerW: 8, outerO: 0.10, innerW: 4, innerO: 0.35, dashW: 2, dashO: 0.28 });
+      drawParts(remainingRoute, { color: '#1a73e8', outerW: 10, outerO: 0.24, innerW: 6, innerO: 1, dashW: 2, dashO: 0.85 });
     } else {
-      drawParts(route, { color: '#0b57d0', outerW: 12, outerO: 0.22, innerW: 8, innerO: 1, dashW: 3, dashO: 0.75 });
+      drawParts(route, { color: '#1a73e8', outerW: 10, outerO: 0.24, innerW: 6, innerO: 1, dashW: 2, dashO: 0.85 });
     }
     if (parts.length > 1) {
       parts.slice(0, -1).forEach((part) => {
@@ -246,13 +246,14 @@ export default function MapView({
     const icon = L.divIcon({
       className: 'user-loc-icon',
       html: `<div class="user-loc-pin${poor ? ' poor' : ''}" aria-label="Current location">
-        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <span class="user-loc-pulse"></span>
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="position:relative;z-index:2">
           <circle cx="12" cy="12" r="9" fill="#1a73e8" fill-opacity="0.18"/>
-          <circle cx="12" cy="12" r="5.5" fill="#1a73e8" stroke="#ffffff" stroke-width="2.5"/>
-          <circle cx="12" cy="12" r="2" fill="#ffffff"/>
+          <circle cx="12" cy="12" r="5.8" fill="#1a73e8" stroke="#ffffff" stroke-width="2.6"/>
+          <circle cx="12" cy="12" r="2.2" fill="#ffffff"/>
         </svg>
       </div>`,
-      iconSize: [40, 40], iconAnchor: [20, 20],
+      iconSize: [44, 44], iconAnchor: [22, 22],
     });
     if (!userMarker.current) {
       userMarker.current = L.marker([latitude, longitude], { icon, interactive: true, zIndexOffset: 1000 })
@@ -300,6 +301,24 @@ export default function MapView({
     if (!Number.isFinite(userPosition.latitude) || !Number.isFinite(userPosition.longitude)) return;
     try { map.current.setView([userPosition.latitude, userPosition.longitude], Math.max(map.current.getZoom(), 17), { animate: true }); } catch { /* ignore */ }
   }, [recenterNonce, ready, userPosition]);
+
+  /* Heading-up mode: rotate map so travel direction points up. */
+  useEffect(() => {
+    if (!ready || !map.current || !el.current) return;
+    const pane = map.current.getPanes?.()?.mapPane;
+    const wrap = el.current;
+    if (!pane) return;
+    const active = headingUp && Number.isFinite(heading);
+    const rot = active ? (-heading) : 0;
+    pane.style.transformOrigin = '50% 50%';
+    pane.style.transition = 'transform 220ms linear';
+    pane.style.transform = active ? `rotate(${rot}deg)` : '';
+    wrap.classList.toggle('heading-up', active);
+    wrap.style.setProperty('--map-rot', active ? `${-rot}deg` : '0deg');
+    return () => {
+      try { pane.style.transform = ''; wrap.classList.remove('heading-up'); wrap.style.removeProperty('--map-rot'); } catch {}
+    };
+  }, [ready, headingUp, heading]);
 
   // Recenter on the user's position when explicitly requested (My location button).
   useEffect(() => {

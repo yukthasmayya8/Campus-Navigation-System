@@ -21,5 +21,5 @@ test('speech gracefully reports unsupported environments', () => {
 });
 
 test('voice preference defaults to off and English without storage', () => {
-  assert.deepStrictEqual(readVoicePreference(), { enabled: false, lang: 'en' });
+  assert.deepStrictEqual(readVoicePreference(), { enabled: false, lang: 'en', rate: 0.95 });
 });

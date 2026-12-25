@@ -65,16 +65,18 @@ export function stopSpeech(win = globalThis.window) {
 export function readVoicePreference() {
   try {
     const raw = globalThis.localStorage?.getItem('campus-nav-voice');
-    if (!raw) return { enabled: false, lang: 'en' };
+    if (!raw) return { enabled: false, lang: 'en', rate: 0.95 };
     const parsed = JSON.parse(raw);
-    return { enabled: Boolean(parsed.enabled), lang: parsed.lang === 'kn' ? 'kn' : 'en' };
+    const rate = Number(parsed.rate);
+    return { enabled: Boolean(parsed.enabled), lang: parsed.lang === 'kn' ? 'kn' : 'en', rate: Number.isFinite(rate) ? Math.min(1.3, Math.max(0.75, rate)) : 0.95 };
   } catch {
-    return { enabled: false, lang: 'en' };
+    return { enabled: false, lang: 'en', rate: 0.95 };
   }
 }
 
 export function writeVoicePreference(pref) {
   try {
-    globalThis.localStorage?.setItem('campus-nav-voice', JSON.stringify({ enabled: Boolean(pref.enabled), lang: pref.lang === 'kn' ? 'kn' : 'en' }));
+    const rate = Number(pref.rate);
+    globalThis.localStorage?.setItem('campus-nav-voice', JSON.stringify({ enabled: Boolean(pref.enabled), lang: pref.lang === 'kn' ? 'kn' : 'en', rate: Number.isFinite(rate) ? Math.min(1.3, Math.max(0.75, rate)) : 0.95 }));
   } catch { /* ignore */ }
 }
