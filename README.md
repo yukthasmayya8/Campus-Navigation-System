@@ -40,17 +40,18 @@ The system stores locations, route metadata and geometry, waypoints, user accoun
 - Browse an interactive campus map and searchable building directory, with location details, categories, and photos.
 - Search active locations by name or find nearby locations using device coordinates.
 - Switch between the available map views, inspect location details, and share a planned trip using `?from=<location-id>&to=<location-id>` URL parameters.
-- Compare published route options and view route distance, waypoints, GPS recording gaps, and recorded accessibility details.
+- Compare published route options (including connected network paths when available) and choose preferences such as avoid stairs, prefer covered, or prefer ramp (when attributes are verified).
+- View route distance, waypoints, GPS recording gaps, and recorded accessibility details.
 - Plan a route through connected published recordings when no direct recording is available. One-way recordings are not reversed.
 - Submit a missing-place suggestion or a location/GPS issue report for administrator review.
 
 ### Navigate with GPS
 
-- Follow a selected route with live position, route progress, remaining distance, and landmark guidance.
+- Follow a selected route with live position, route progress, remaining distance, and landmark/turn guidance in a compact navigation panel.
 - Validate and filter GPS fixes, then match the current position to recorded route geometry to reduce the effect of stale, inaccurate, or noisy readings.
-- Receive off-route and arrival feedback. When another verified route is available, the app offers it for confirmation rather than switching automatically.
+- Receive off-route and arrival feedback, with recenter/back-to-path actions. When another verified route is available, the app offers it for confirmation rather than switching automatically.
 - Start from a selected campus location or, when a route can be connected to the recorded network, from the current GPS position.
-- Use optional compass heading and spoken guidance when supported by the browser and device; guidance phrases include English and Kannada.
+- Use optional heading-up map mode, compass heading, and spoken guidance (English/Kannada, adjustable speed) when supported by the browser and device. Imminent turn cues can use vibration on supported devices.
 
 ### Administer campus data
 
@@ -97,7 +98,7 @@ For a route graph `G = (V, E)` with edge distances `w(e)`, route planning minimi
 The public navigation flow uses the published route geometry as its source of truth:
 
 1. **Choose a start and destination.** A user selects campus locations or requests a route from their current position. A nearby-building suggestion is not automatically substituted for a manually selected start.
-2. **Load eligible paths.** For building-to-building requests, the client calls `GET /api/routes?from=<id>&to=<id>`. The server returns matching active, published recordings and a graph-computed path when the published network connects the locations. Reverse traversal is allowed only for bidirectional recordings.
+2. **Load eligible paths.** For building-to-building requests, the client calls `GET /api/routes?from=<id>&to=<id>` (optional preference params: `avoidStairs`, `preferCovered`, `preferRamp`). The server returns matching active, published recordings and a graph-computed path when the published network connects the locations. Reverse traversal is allowed only for bidirectional recordings.
 3. **Select the path.** Direct recordings are offered as alternatives. If there is no direct recording but the published graph connects the endpoints, the graph path is shown. If neither source yields a valid path, navigation cannot start with a fabricated route.
 4. **Acquire live fixes.** The browser Geolocation API supplies coordinates, accuracy, heading, speed, and timestamps. GPS requires HTTPS on real devices; localhost is allowed. GPS quality is shown separately from route status.
 5. **Validate and filter each fix.** The navigation filter rejects invalid coordinates, fixes older than **10 seconds**, fixes with reported accuracy worse than **30 metres**, and out-of-order timestamps. Accepted coordinates are converted to a local metric frame and smoothed with a constant-velocity Kalman filter; reported accuracy supplies the measurement-noise estimate.
@@ -161,14 +162,15 @@ The frontend is a Vite-built React single-page application; Leaflet renders maps
 
 ### Recent updates (this branch)
 
-- **Live navigation route fix**: Fixed a Start Navigation click-handler bug that passed the click event as the route object, which could clear the selected route and show “No walkable route geometry is available for this route”. Navigation now resolves the real selected route and keeps its geometry through preview → navigation → tracker → map.
-- **Turn-by-turn guidance (geometry-based)**: Navigation now shows next-instruction cues (continue/turn/arrive), distance to next turn, destination, remaining distance/ETA, and GPS status. Turn cues are computed from actual route geometry and spoken in English/Kannada (device speech support required).
-- **Route visibility during navigation**: The selected route remains visible during navigation; the remaining route is highlighted while the travelled portion is faded. The map fits to the route when navigation starts.
-- **Route selection UX**: First available route is auto-selected after route lookup so the route line is visible immediately; Start Navigation opens the guidance panel.
+- **Live navigation route fix**: Fixed a Start Navigation click-handler bug that passed the click event as the route object, which could clear the selected route and show ?No walkable route geometry is available for this route?. Navigation now resolves the real selected route and keeps its geometry through preview ? navigation ? tracker ? map.
+- **Turn-by-turn guidance (geometry-based)**: Navigation shows next-instruction cues (continue/turn/arrive), distance to next turn, next landmark/destination, remaining distance/ETA, and GPS status. Turn cues are computed from actual route geometry; spoken guidance supports English/Kannada with adjustable speed, and imminent cues can trigger vibration on supported devices.
+- **Multi-route suggestions + preferences**: Public route API supports preference params (`avoidStairs`, `preferCovered`, `preferRamp`). The planner shows multiple route options (recorded alternatives and connected network path when available) and lets users pick a preferred option.
+- **Navigation UI improvements**: Compact navigation panel (less map coverage), collapsible details, clearer off-route warning with Recenter/Back-to-path actions, and a clearer arrival screen with report/feedback action.
+- **Heading-up mode**: Optional heading-up map mode rotates the map with travel direction when a trustworthy heading is available (GPS course/compass).
+- **Route visibility during navigation**: Selected route remains visible; remaining route is highlighted while travelled portion is faded. Map fits to route on start; current-position marker is more prominent.
 - **Offline fallback hardening**: Public route/location lookups fall back to cached IndexedDB snapshot data when offline; graph/route fallback shapes are handled more defensively.
 - **Admin recorder waypoint persistence**: Landmarks added during recording are saved as locations and persisted as route waypoints on the draft route (publish still required for public/graph routing).
 - **Location issue reporting**: Public users can submit location/GPS issue reports (queued offline when needed); admins can triage reports in the dashboard.
-- **Mobile/UI polish**: Map controls/layout adjusted for small screens; Netlify injected badge is hidden defensively to avoid obstructing map UI.
 
 ---
 
