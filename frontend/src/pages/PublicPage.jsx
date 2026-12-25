@@ -84,6 +84,8 @@ export default function PublicPage() {
   const [routeMsg, setRouteMsg] = useState('');
   const [routeSort, setRouteSort] = useState('recommended');
   const [avoidStairs, setAvoidStairs] = useState(false);
+  const [preferCovered, setPreferCovered] = useState(false);
+  const [preferRamp, setPreferRamp] = useState(false);
   const [voicePref, setVoicePref] = useState(readVoicePreference);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState(null);
@@ -873,48 +875,75 @@ export default function PublicPage() {
     setNotice('Switched to a verified path from your current GPS position. Your destination was not changed.');
   }
 
-  async function findRoutes() {
+  async function findRoutes(overrides = {}) {
     if (!startSel || !destSel) return;
+    const prefs = {
+      avoidStairs: overrides.avoidStairs ?? avoidStairs,
+      preferCovered: overrides.preferCovered ?? preferCovered,
+      preferRamp: overrides.preferRamp ?? preferRamp,
+    };
     const seq = ++reqSeq.current;
     setRoutes(null); setSelected(null); setRouteMsg(''); setNotice(''); stopNav();
     setRouteSourceLabel(startSel.label); setBusy(true); setSheet('half');
     try {
-      const data = await getRoutes(startSel.id, destSel.id);
+      const data = await getRoutes(startSel.id, destSel.id, prefs);
       if (seq !== reqSeq.current) return;
       // Recorded routes take priority; fall back to graph route if available.
       let displayedRoutes = Array.isArray(data.items) ? data.items : (data.items?.items || []);
       let graphRoute = data.graphRoute || data.items?.graphRoute;
 
-      // If no recorded routes but a graph route exists, use it as a pseudo-route.
-      if (!displayedRoutes.length && graphRoute) {
-        const pseudoRoute = {
-          routeId: `graph-${graphRoute.distance || Date.now()}`,
-          routeName: 'Walking network path',
-          points: graphRoute.geometry || [],
-          segments: [graphRoute.geometry || []],
-          waypoints: graphRoute.waypoints || [],
-          navigationDestinationEntrance: graphRoute.destinationEntrance || null,
-          distanceMeters: graphRoute.distance || 0,
-          hasStairs: null,
-          hasRamp: null,
-          isCovered: null,
-          reversed: false,
-          directionality: 'bidirectional',
-          sourceLabel: 'Verified walking network',
-        };
-        displayedRoutes = [pseudoRoute];
+      // Include graph-computed route as an extra option when available (multi-route suggestion).
+      const graphOption = graphRoute ? {
+        routeId: `graph-${graphRoute.distance || 'net'}`,
+        routeName: 'Walking network path (connected routes)',
+        points: graphRoute.geometry || [],
+        segments: [graphRoute.geometry || []],
+        waypoints: graphRoute.waypoints || [],
+        navigationDestinationEntrance: graphRoute.destinationEntrance || null,
+        distanceMeters: graphRoute.distance || 0,
+        hasStairs: null,
+        hasRamp: null,
+        isCovered: null,
+        reversed: false,
+        directionality: 'bidirectional',
+        sourceLabel: 'Verified walking network',
+        isGraphRoute: true,
+      } : null;
+
+      if (!displayedRoutes.length && graphOption) {
+        displayedRoutes = [graphOption];
         setRouteMsg('Showing path via verified walking network.');
       } else if (displayedRoutes.length > 0) {
+        if (graphOption) {
+          const hasSameShape = displayedRoutes.some((r) => Array.isArray(r.points) && r.points.length === graphOption.points.length);
+          if (!hasSameShape) displayedRoutes = [...displayedRoutes, graphOption];
+        }
         setRouteMsg(data.message || (data.offline ? 'Showing verified routes saved on this device (offline).' : ''));
       }
 
       const normalized = displayedRoutes.map((r) => normalizeRoute(r) || r).filter(Boolean);
+      // Apply client-side preference ordering as a safety net (backend also orders).
+      const prefRank = (r) => (
+        (prefs.avoidStairs && r?.hasStairs === true ? 10 : 0) +
+        (prefs.preferRamp && r?.hasRamp === true ? -1 : 0) +
+        (prefs.preferCovered && r?.isCovered === true ? -1 : 0)
+      );
+      normalized.sort((a,b) => prefRank(a)-prefRank(b) || ((Number(a.distanceMeters)||0)-(Number(b.distanceMeters)||0)));
+
       setRoutes(normalized);
       if (normalized.length > 0) {
         const first = normalized[0];
-        setSelected(first);
-        selectedRef.current = first;
-        setRouteSourceLabel(startSel?.label || first.sourceLabel || '');
+        // Auto-select when only one option; otherwise let user choose (multi-route suggestion).
+        if (normalized.length === 1) {
+          setSelected(first);
+          selectedRef.current = first;
+          setRouteSourceLabel(startSel?.label || first.sourceLabel || '');
+        } else {
+          setSelected(null);
+          selectedRef.current = null;
+          setRouteSourceLabel(startSel?.label || '');
+          setRouteMsg((m) => m || 'Multiple routes found. Pick your preferred option.');
+        }
       }
       try {
         const url = new URL(window.location.href);
@@ -1471,33 +1500,30 @@ export default function PublicPage() {
         {routes && !selected && !navigating && (
           <div>
             <div className="section-title" style={{ marginBottom: 8 }}>
-              {routes.length} route{routes.length === 1 ? '' : 's'}
+              {routes.length} route option{routes.length === 1 ? '' : 's'}
             </div>
             <div className="sort-row" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              {routes.length > 1 && (
-                <>
-                  <button type="button" className={routeSort === 'recommended' && !avoidStairs ? 'secondary' : ''} onClick={() => { setRouteSort('recommended'); setAvoidStairs(false); }}>Recommended</button>
-                  <button type="button" className={routeSort === 'shortest' && !avoidStairs ? 'secondary' : ''} onClick={() => { setRouteSort('shortest'); setAvoidStairs(false); }}>Shortest</button>
-                  <button type="button" className={avoidStairs ? 'secondary' : ''} onClick={() => setAvoidStairs((v) => !v)}>Avoid stairs</button>
-                </>
-              )}
+              <button type="button" className={routeSort === 'recommended' ? 'secondary' : ''} onClick={() => { setRouteSort('recommended'); findRoutes({ avoidStairs, preferCovered, preferRamp }); }}>Recommended</button>
+              <button type="button" className={routeSort === 'shortest' ? 'secondary' : ''} onClick={() => { setRouteSort('shortest'); findRoutes({ avoidStairs, preferCovered, preferRamp }); }}>Shortest</button>
+              <button type="button" className={avoidStairs ? 'secondary' : ''} onClick={() => { const v = !avoidStairs; setAvoidStairs(v); findRoutes({ avoidStairs: v, preferCovered, preferRamp }); }}>Avoid stairs</button>
+              <button type="button" className={preferCovered ? 'secondary' : ''} onClick={() => { const v = !preferCovered; setPreferCovered(v); findRoutes({ avoidStairs, preferCovered: v, preferRamp }); }}>Prefer covered</button>
+              <button type="button" className={preferRamp ? 'secondary' : ''} onClick={() => { const v = !preferRamp; setPreferRamp(v); findRoutes({ avoidStairs, preferCovered, preferRamp: v }); }}>Prefer ramp</button>
               <button type="button" onClick={copyShareLink}>Share link</button>
             </div>
-            {avoidStairs && (
+            {(avoidStairs || preferCovered || preferRamp) && (
               <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-                {stairsFilteredCount > 0
-                  ? `${stairsFilteredCount} route${stairsFilteredCount === 1 ? '' : 's'} with recorded stairs hidden. Routes marked ?not verified? are still shown.`
-                  : 'No verified-stairs routes were hidden. Stair/accessibility attributes are shown only when verified.'}
+                Preferences applied. Routes marked "not verified" may still appear.
+                {avoidStairs && stairsFilteredCount > 0 ? ` ${stairsFilteredCount} stairs route${stairsFilteredCount === 1 ? '' : 's'} hidden.` : ''}
               </div>
             )}
             <p className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-              Published, GPS-recorded routes only. GPS drift? Pick the correct start building and try again.
+              Pick a route that fits you (stairs/covered/ramp when verified). GPS-recorded routes only.
             </p>
             <div className="route-list">
               {visibleRoutes.map((r) => (
                 <button key={r.routeId} type="button" className={`route-card${selected?.routeId === r.routeId ? ' selected' : ''}`} onClick={() => chooseRoute(r)}>
                   <div className="route-card-name">
-                    <span className="chip green">Recorded</span>
+                    <span className={r.isGraphRoute ? 'chip amber' : 'chip green'}>{r.isGraphRoute ? 'Network' : 'Recorded'}</span>
                     {r.reversed && <span className="chip amber">Reverse</span>}
                     {r.routeName}
                   </div>

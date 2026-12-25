@@ -25,9 +25,19 @@ router.get('/locations/:id', asyncHandler(async (req, res) => res.json(await loc
 
 // GET /api/routes?from=<startId>&to=<destId>  -> eligible recorded alternatives + graph-computed routes
 router.get('/routes', asyncHandler(async (req, res) => {
-  const q = z.object({ from: id, to: id }).safeParse(req.query);
+  const q = z.object({
+    from: id,
+    to: id,
+    avoidStairs: z.coerce.boolean().optional(),
+    preferCovered: z.coerce.boolean().optional(),
+    preferRamp: z.coerce.boolean().optional(),
+  }).safeParse(req.query);
   if (!q.success) throw badRequest('Query parameters "from" and "to" must be location IDs');
-  const result = await routes.getEligibleRoutes(q.data.from, q.data.to);
+  const result = await routes.getEligibleRoutes(q.data.from, q.data.to, {
+    avoidStairs: q.data.avoidStairs === true,
+    preferCovered: q.data.preferCovered === true,
+    preferRamp: q.data.preferRamp === true,
+  });
   res.json({
     items: result.items || [],
     graphRoute: result.graphRoute || null,

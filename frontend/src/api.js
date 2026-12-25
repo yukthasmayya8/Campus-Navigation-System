@@ -85,8 +85,8 @@ export async function searchLocations(q, limit = 8) {
 
 export const getLocation = (id) => api(`/locations/${id}`);
 
-export async function getRoutes(from, to) {
-  try { const data = await api(`/routes${qs({ from, to })}`); return data; }
+export async function getRoutes(from, to, opts = {}) {
+  try { const data = await api(`/routes${qs({ from, to, avoidStairs: opts.avoidStairs ? 'true' : undefined, preferCovered: opts.preferCovered ? 'true' : undefined, preferRamp: opts.preferRamp ? 'true' : undefined })}`); return data; }
   catch (e) {
     if (!isNetwork(e)) throw e;
     const { readCache } = await offlineHelpers();

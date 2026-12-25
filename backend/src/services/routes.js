@@ -42,7 +42,7 @@ async function hydrate(db, rows) {
   return rows.map((r) => ({ ...mapRoute(r), points: points.get(r.route_id), waypoints: waypoints.get(r.route_id) }));
 }
 
-async function alternatives(fromId, toId) {
+async function alternatives(fromId, toId, prefs = {}) {
   if (fromId === toId) throw badRequest('Start and destination must be different');
   const { rows } = await query(
     `SELECT ${RCOLS.split(',').map((c) => 'r.' + c.trim()).join(', ')},
@@ -55,7 +55,7 @@ async function alternatives(fromId, toId) {
         AND ((r.source_location_id=$1 AND r.destination_location_id=$2)
           OR (r.source_location_id=$2 AND r.destination_location_id=$1 AND r.directionality='bidirectional'))`, [fromId, toId]);
   const full = await hydrate({ query }, rows);
-  return full.map((r) => (r.sourceLocationId === fromId ? r : reverseRoute(r))).sort(compareRoutes);
+  return full.map((r) => (r.sourceLocationId === fromId ? r : reverseRoute(r))).sort((a,b) => compareRoutes(a,b,prefs));
 }
 
 async function publishedForOffline() {
@@ -518,11 +518,11 @@ async function calculateGraphRoute(fromId, toId) {
  * Get eligible recorded routes between two locations (existing functionality)
  * plus graph-computed alternatives.
  */
-async function getEligibleRoutes(fromId, toId) {
+async function getEligibleRoutes(fromId, toId, prefs = {}) {
   if (fromId === toId) throw badRequest('Start and destination must be different');
 
   // First, try existing recorded routes
-  const existing = await alternatives(fromId, toId);
+  const existing = await alternatives(fromId, toId, prefs);
 
   // Then, try graph-based route
   const graphRoute = await calculateGraphRoute(fromId, toId);

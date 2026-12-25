@@ -38,14 +38,21 @@ function reverseRoute(route) {
   };
 }
 
-/** Default deterministic ordering (unknown/NULL is never treated as false). */
-function compareRoutes(a, b) {
+/** Default deterministic ordering (unknown/NULL is never treated as false). Supports preferences. */
+function compareRoutes(a, b, prefs = {}) {
   const rank = (v, want) => (v === want ? 0 : 1);
+  const avoidStairs = prefs.avoidStairs === true;
+  const preferRamp = prefs.preferRamp === true;
+  const preferCovered = prefs.preferCovered === true;
   return (
+    (avoidStairs ? (rank(a.hasStairs, false) - rank(b.hasStairs, false)) : 0) ||
     rank(a.hasStairs, false) - rank(b.hasStairs, false) ||
+    ((preferRamp ? (rank(a.hasRamp, true) - rank(b.hasRamp, true)) : 0)) ||
     rank(a.hasRamp, true) - rank(b.hasRamp, true) ||
+    ((preferCovered ? (rank(a.isCovered, true) - rank(b.isCovered, true)) : 0)) ||
     rank(a.isCovered, true) - rank(b.isCovered, true) ||
-    a.routeId - b.routeId
+    ((Number(a.distanceMeters) || 0) - (Number(b.distanceMeters) || 0)) ||
+    ((Number(a.routeId) || 0) - (Number(b.routeId) || 0))
   );
 }
 
