@@ -69,6 +69,8 @@ export default function PublicPage() {
   const [startSel, setStartSel] = useState(null);
   const [destSel, setDestSel] = useState(null);
   const [sourceMode, setSourceMode] = useState('auto'); // 'auto' (nearest building) | 'manual'
+  const sourceModeRef = useRef('auto');
+  sourceModeRef.current = sourceMode;
   const [issueOpen, setIssueOpen] = useState(false);
   const [issueBusy, setIssueBusy] = useState(false);
   const [issueMsg, setIssueMsg] = useState('');
@@ -234,6 +236,35 @@ export default function PublicPage() {
   }, []);
 
   const refreshCache = () => offlineStatus().then(setCache).catch(() => {});
+
+  // Auto-detect user location (even far from campus) and choose nearest building as start.
+  const autoLocateRef = useRef(false);
+  useEffect(() => {
+    if (autoLocateRef.current || !locations.length) return;
+    autoLocateRef.current = true;
+    if (!('geolocation' in navigator)) return;
+    let cancelled = false;
+    const onFix = (pos) => {
+      if (cancelled) return;
+      const fix = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy, timestamp: pos.timestamp || Date.now(), speed: pos.coords.speed, heading: pos.coords.heading };
+      setRawGps(fix); posRef.current = fix;
+      observeBuilding(fix);
+      if (navigatingRef.current) return;
+      const nearest = (locationsRef.current || [])
+        .filter((l) => Number.isFinite(l.latitude) && Number.isFinite(l.longitude))
+        .sort((a, b) => haversine(fix, a) - haversine(fix, b))[0];
+      if (!nearest) return;
+      setStartSel((cur) => {
+        if (cur && sourceModeRef.current !== 'auto') return cur;
+        if (cur && cur.id) return cur;
+        return itemFor(nearest); // nearest building as start (no GPS snap)
+      });
+    };
+    const onErr = () => { /* permission denied/unavailable - manual selection remains available */ };
+    navigator.geolocation.getCurrentPosition(onFix, onErr, { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 });
+    const id = navigator.geolocation.watchPosition(onFix, onErr, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+    return () => { cancelled = true; try { navigator.geolocation.clearWatch(id); } catch {} };
+  }, [locations.length]);
 
   useEffect(() => {
     try {
@@ -451,22 +482,39 @@ export default function PublicPage() {
     return next;
   }
 
-  /** Off-route handling: only a WHOLE recorded alternative, never a new path or auto-switch. */
+  /** Off-route handling: detect sustained deviation and auto-correct using mapped walking network. */
   function considerReroute(r) {
     if (!r.offPath || !destSelRef.current?.id || Date.now() - rerouteCooldown.current < 30000) return;
     rerouteCooldown.current = Date.now();
     const destLoc = destSelRef.current.loc || locationsRef.current.find((l) => l.locationId === destSelRef.current.id);
     if (!destLoc || !allRoutesRef.current.length) {
-      setReroute({ message: 'No recorded alternative is available on this device. Follow the recorded path or return to it.' });
+      setReroute({ message: 'You are moving in the wrong direction. No mapped alternative was found. Please return to the suggested path.' });
       return;
     }
     const candidate = findRecordedRouteFromPosition(allRoutesRef.current, r.position, destLoc, {
-      maxSnapM: 25,
-      excludeRouteId: selectedRef.current?.routeId,
+      maxSnapM: 40,
     });
-    setReroute(candidate
-      ? { candidate, message: 'A recorded path starts near you and ends at your destination. Switch only if you want to.' }
-      : { message: 'No recorded alternative starts near your current position. Follow the recorded path or return to it.' });
+    if (candidate) {
+      // Automatic route correction: switch to a verified mapped path from current position.
+      const pseudoRoute = {
+        routeId: `reroute-${Date.now()}`,
+        routeName: `Corrected path from your position to ${destSelRef.current?.label || 'your destination'}`,
+        points: candidate.points,
+        segments: candidate.segments,
+        waypoints: [],
+        distanceMeters: Math.round(candidate.distance),
+        hasStairs: null, hasRamp: null, isCovered: null,
+        reversed: false,
+        sourceLabel: 'My GPS position',
+      };
+      setReroute(null);
+      setNotice('You were off the selected route. Route corrected from your current position using a mapped walking path.');
+      if (voicePref.enabled) speakPhrase('routeCorrected', voicePref.lang, { rate: voicePref.rate ?? 0.95 });
+      startNav(pseudoRoute);
+      rerouteCooldown.current = Date.now(); // prevent immediate re-trigger loop
+      return;
+    }
+    setReroute({ message: 'You are moving in the wrong direction. Please return to the suggested path. No verified correction was found yet.' });
   }
 
   /** UI updates are capped at ~1 Hz; route maths still runs on every fix. */
@@ -884,7 +932,8 @@ export default function PublicPage() {
     };
     setRouteSourceLabel('My GPS position');
     startNav(pseudoRoute);
-    setNotice('Switched to a verified path from your current GPS position. Your destination was not changed.');
+    setNotice('Route corrected from your current GPS position. Follow the updated path.');
+    if (voicePref.enabled) speakPhrase('routeCorrected', voicePref.lang, { rate: voicePref.rate ?? 0.95 });
   }
 
   async function findRoutes(overrides = {}) {
@@ -1531,17 +1580,33 @@ export default function PublicPage() {
             <p className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
               Pick a route that fits you (stairs/covered/ramp when verified). GPS-recorded routes only.
             </p>
+            {visibleRoutes.length > 1 && (
+              <div className="muted" style={{ fontSize: 11, marginBottom: 8, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <span><span style={{display:'inline-block',width:8,height:8,borderRadius:99,background:'#1e8e3e',marginRight:4}}></span>Shorter</span>
+                <span><span style={{display:'inline-block',width:8,height:8,borderRadius:99,background:'#f59e0b',marginRight:4}}></span>Medium</span>
+                <span><span style={{display:'inline-block',width:8,height:8,borderRadius:99,background:'#dc2626',marginRight:4}}></span>Longer</span>
+              </div>
+            )}
             <div className="route-list">
-              {visibleRoutes.map((r) => (
+              {visibleRoutes.map((r) => {
+                const ds = visibleRoutes.map((x) => Number(x?.distanceMeters)).filter((n) => Number.isFinite(n) && n > 0);
+                const minD = ds.length ? Math.min(...ds) : 0;
+                const maxD = ds.length ? Math.max(...ds) : 0;
+                const d = Number(r?.distanceMeters);
+                const t = (Number.isFinite(d) && minD !== maxD) ? (d - minD) / Math.max(1, (maxD - minD)) : 0;
+                const color = (!Number.isFinite(d) || minD === maxD) ? '#1e8e3e' : (t <= 0.34 ? '#1e8e3e' : (t <= 0.67 ? '#f59e0b' : '#dc2626'));
+                const label = (!Number.isFinite(d) || minD === maxD) ? 'Short' : (t <= 0.34 ? 'Shorter' : (t <= 0.67 ? 'Medium' : 'Longer'));
+                return (
                 <button key={r.routeId} type="button" className={`route-card${selected?.routeId === r.routeId ? ' selected' : ''}`} onClick={() => chooseRoute(r)}>
                   <div className="route-card-name">
+                    <span style={{ width: 10, height: 10, borderRadius: 999, background: color, display: 'inline-block', flex: '0 0 auto', marginTop: 4 }} aria-label={`${label} route`} title={`${label} route`}></span>
                     <span className={r.isGraphRoute ? 'chip amber' : 'chip green'}>{r.isGraphRoute ? 'Network' : 'Recorded'}</span>
                     {r.reversed && <span className="chip amber">Reverse</span>}
                     {r.routeName}
                   </div>
                   <RouteFacts route={r} />
                 </button>
-              ))}
+              );})}
             </div>
             {visibleRoutes.length === 0 && (
               <div className="empty-card">
@@ -1655,7 +1720,7 @@ export default function PublicPage() {
 
                 {navInfo?.offPath && (
                   <div className="alert warn nav-offroute">
-                    <div><strong>You're off the recorded path.</strong> Return to the blue line, or recalculate from your GPS position.</div>
+                    <div><strong>You are moving in the wrong direction.</strong> Please return to the suggested path. If needed, recalculate from your current position.</div>
                     <div className="nav-offroute-actions">
                       <button type="button" className="primary" onClick={routeFromMyLocation} disabled={locatingMe}>{locatingMe ? 'Recalculating?' : 'Back to path'}</button>
                       <button type="button" className="secondary" onClick={() => { setFollowMe(true); setRecenterNonce((n) => n + 1); }}>Recenter</button>
@@ -1774,6 +1839,7 @@ export default function PublicPage() {
         <MapView
           locations={navigating ? locations.filter((l) => l.locationId === startSel?.id || l.locationId === destSel?.id || (selected?.waypoints || []).some((w) => w.locationId === l.locationId)) : locations}
           route={selected}
+          alternativeRoutes={visibleRoutes}
           remainingRoute={navigating ? remainingRoute : null}
           walkedPath={navigating ? walkedTrailRef.current : null}
           userPosition={rawGps}
@@ -1976,4 +2042,7 @@ export default function PublicPage() {
     </div>
   );
 }
+
+
+
 

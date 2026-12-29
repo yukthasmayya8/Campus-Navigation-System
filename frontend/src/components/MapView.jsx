@@ -46,7 +46,7 @@ function routeParts(route) {
  *   mapType: 'standard' | 'satellite' (controlled), onMapTypeChange
  */
 export default function MapView({
-  locations = [], route = null, remainingRoute = null, walkedPath = null, userPosition = null, projectedPosition = null, startId, destinationId,
+  locations = [], route = null, alternativeRoutes = [], remainingRoute = null, walkedPath = null, userPosition = null, projectedPosition = null, startId, destinationId,
   fit = true, followMe = false, heading = null, headingUp = false, recenterNonce = 0, fitNonce = 0, onFollowMeChange,
   onSelectLocation, onLocateMe, height, className = '',
   mapType: mapTypeProp, onMapTypeChange, defaultMapType, showMyLocation = true,
@@ -190,12 +190,41 @@ export default function MapView({
       });
     };
 
+    const altList = Array.isArray(alternativeRoutes) ? alternativeRoutes.filter(Boolean) : [];
+    const selectedId = route?.routeId ?? null;
+    const distances = altList.map((r) => Number(r?.distanceMeters)).filter((n) => Number.isFinite(n) && n > 0);
+    const minD = distances.length ? Math.min(...distances) : 0;
+    const maxD = distances.length ? Math.max(...distances) : 0;
+    const colorFor = (r) => {
+      const d = Number(r?.distanceMeters);
+      if (!Number.isFinite(d) || minD === maxD) return '#1e8e3e'; // green when only one / unknown
+      const t = (d - minD) / Math.max(1, (maxD - minD));
+      if (t <= 0.34) return '#1e8e3e';      // nearby/shorter
+      if (t <= 0.67) return '#f59e0b';      // intermediate (yellow/orange)
+      return '#dc2626';                      // longer
+    };
+
+    // Draw all alternative routes simultaneously (when provided), then selected on top.
+    if (altList.length > 1) {
+      altList.forEach((r) => {
+        if (selectedId != null && r.routeId === selectedId) return;
+        const c = colorFor(r);
+        const faint = !!remainingRoute;
+        drawParts(r, { color: c, outerW: faint ? 7 : 8, outerO: faint ? 0.10 : 0.14, innerW: faint ? 3 : 4, innerO: faint ? 0.35 : 0.55, dashW: 2, dashO: faint ? 0.25 : 0.35 });
+      });
+    } else if (altList.length === 1 && !route) {
+      const r = altList[0];
+      drawParts(r, { color: colorFor(r), outerW: 10, outerO: 0.2, innerW: 6, innerO: 0.9, dashW: 2, dashO: 0.7 });
+    }
+
     const parts = routeParts(route);
     if (remainingRoute) {
       drawParts(route, { color: '#9aa0a6', outerW: 8, outerO: 0.10, innerW: 4, innerO: 0.35, dashW: 2, dashO: 0.28 });
       drawParts(remainingRoute, { color: '#1a73e8', outerW: 10, outerO: 0.24, innerW: 6, innerO: 1, dashW: 2, dashO: 0.85 });
-    } else {
-      drawParts(route, { color: '#1a73e8', outerW: 10, outerO: 0.24, innerW: 6, innerO: 1, dashW: 2, dashO: 0.85 });
+    } else if (route) {
+      const c = (altList.length > 1) ? colorFor(route) : '#1a73e8';
+      // selected route: stronger highlight
+      drawParts(route, { color: c, outerW: 11, outerO: 0.24, innerW: 6, innerO: 1, dashW: 2, dashO: 0.85 });
     }
     if (parts.length > 1) {
       parts.slice(0, -1).forEach((part) => {
@@ -214,14 +243,15 @@ export default function MapView({
       L.polyline(wLatLngs, { color: '#34a853', weight: 6, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(g);
     }
 
-    const routeKey = route ? `${route.routeId}:${(route.points || []).length}:${parts.length}:${fitNonce}` : '';
-    if (route && fit && parts.length && fittedRoute.current !== routeKey) {
+    const allAltPts = altList.flatMap((r) => routeParts(r).flat());
+    const fitPts = (route && parts.length) ? parts.flat() : allAltPts;
+    const routeKey = `${route?.routeId || 'none'}:${fitPts.length}:${altList.length}:${fitNonce}`;
+    if (fit && fitPts.length && fittedRoute.current !== routeKey) {
       fittedRoute.current = routeKey;
-      const all = parts.flat();
-      try { map.current.fitBounds(L.latLngBounds(all.map((p) => [p.latitude, p.longitude])).pad(0.2), { maxZoom: 18 }); } catch { /* ignore */ }
+      try { map.current.fitBounds(L.latLngBounds(fitPts.map((p) => [p.latitude, p.longitude])).pad(0.2), { maxZoom: 18 }); } catch { /* ignore */ }
     }
-    if (!route) fittedRoute.current = '';
-  }, [ready, route, remainingRoute, walkedPath, fit, locations, mapType, fitNonce]);
+    if (!route && !altList.length) fittedRoute.current = '';
+  }, [ready, route, alternativeRoutes, remainingRoute, walkedPath, fit, locations, mapType, fitNonce]);
 
   /* Device GPS marker: always the actual fix, never a building coordinate or snapped point. */
   useEffect(() => {

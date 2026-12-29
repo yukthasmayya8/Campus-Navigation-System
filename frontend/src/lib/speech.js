@@ -11,17 +11,19 @@ export const SPEECH_LANGS = Object.freeze({ en: 'en-IN', kn: 'kn-IN' });
 export const PHRASES = Object.freeze({
   en: {
     start: 'Navigation started. Follow the recorded path.',
-    offPath: 'You are off the recorded path. Return to the route or choose an alternative.',
+    offPath: 'You are moving in the wrong direction. Please return to the suggested path.',
     arrived: 'You have arrived at your destination.',
     weakGps: 'GPS signal is weak. Waiting for a better position.',
     rerouteAvailable: 'A verified alternative path is available. Review it before switching.',
+    routeCorrected: 'Route corrected. Follow the updated path to your destination.',
   },
   kn: {
     start: 'ನ್ಯಾವಿಗೇಶನ್ ಪ್ರಾರಂಭವಾಗಿದೆ. ದಾಖಲಾದ ಮಾರ್ಗವನ್ನು ಅನುಸರಿಸಿ.',
-    offPath: 'ನೀವು ದಾಖಲಾದ ಮಾರ್ಗದಿಂದ ಹೊರಗಿದ್ದೀರಿ. ಮಾರ್ಗಕ್ಕೆ ಮರಳಿ ಅಥವಾ ಪರ್ಯಾಯ ಆಯ್ಕೆ ಮಾಡಿ.',
+    offPath: 'ನೀವು ತಪ್ಪು ದಿಕ್ಕಿನಲ್ಲಿ ಹೋಗುತ್ತಿದ್ದೀರಿ. ದಯವಿಟ್ಟು ಸೂಚಿಸಿದ ಮಾರ್ಗಕ್ಕೆ ಹಿಂತಿರುಗಿ.',
     arrived: 'ನೀವು ಗಮ್ಯಸ್ಥಾನವನ್ನು ತಲುಪಿದ್ದೀರಿ.',
     weakGps: 'ಜಿಪಿಎಸ್ ಸಿಗ್ನಲ್ ದುರ್ಬಲವಾಗಿದೆ. ಉತ್ತಮ ಸ್ಥಾನಕ್ಕಾಗಿ ಕಾಯುತ್ತಿದೆ.',
     rerouteAvailable: 'ಪರಿಶೀಲಿಸಿದ ಪರ್ಯಾಯ ಮಾರ್ಗ ಲಭ್ಯವಿದೆ. ಬದಲಾಯಿಸುವ ಮೊದಲು ಪರಿಶೀಲಿಸಿ.',
+    routeCorrected: 'ಮಾರ್ಗವನ್ನು ಸರಿಪಡಿಸಲಾಗಿದೆ. ಗಮ್ಯಸ್ಥಾನಕ್ಕೆ ನವೀಕರಿಸಿದ ಮಾರ್ಗವನ್ನು ಅನುಸರಿಸಿ.',
   },
 });
 
