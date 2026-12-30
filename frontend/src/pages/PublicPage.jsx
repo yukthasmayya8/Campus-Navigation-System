@@ -1883,7 +1883,7 @@ export default function PublicPage() {
         <MapView
           locations={navigating ? locations.filter((l) => l.locationId === startSel?.id || l.locationId === destSel?.id || (selected?.waypoints || []).some((w) => w.locationId === l.locationId)) : locations}
           route={selected}
-          alternativeRoutes={visibleRoutes}
+          alternativeRoutes={navigating ? [] : visibleRoutes}
           remainingRoute={navigating ? remainingRoute : null}
           walkedPath={navigating ? walkedTrailRef.current : null}
           userPosition={rawGps}
@@ -2086,6 +2086,7 @@ export default function PublicPage() {
     </div>
   );
 }
+
 
 
 
