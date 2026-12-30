@@ -499,28 +499,69 @@ async function calculateGraphRoutes(fromId, toId, maxRoutes = 2) {
   if (!first) return [];
   results.push(first); seen.add(pathSig(first));
 
-  // Simple alternatives: remove each edge from the shortest path once and rerun Dijkstra.
+  // Alternatives: try removing each edge from the shortest path and also penalizing path edges.
   // This surfaces the other side of a circular campus when it exists.
   if (maxRoutes > 1) {
     const candidates = [];
-    for (let i = 0; i < first.edges.length; i++) {
-      const removed = first.edges[i];
-      const filtered = graph.edges.filter((e) => !(e.from === removed.from && e.to === removed.to && String(e.routeId ?? '') === String(removed.routeId ?? '') && e.distance === removed.distance));
-      const alt = dijkstra(graph.nodes, filtered, sourceNode, destNode);
-      if (!alt) continue;
+    const tryAdd = (alt) => {
+      if (!alt) return;
       const sig = pathSig(alt);
-      if (seen.has(sig)) continue;
-      // avoid near-duplicate paths (same distance and mostly same edges)
+      if (seen.has(sig) || candidates.some((c) => c.sig === sig)) return;
       const overlap = alt.edges.filter((e) => first.edges.some((f) => f.from === e.from && f.to === e.to)).length;
       const overlapRatio = overlap / Math.max(1, Math.min(alt.edges.length, first.edges.length));
-      candidates.push({ alt, sig, overlapRatio });
+      // also check geometric difference
+      const aPts = alt.geometry || [];
+      const fPts = first.geometry || [];
+      let shared = 0;
+      for (const p of aPts) {
+        if (fPts.some((q) => Math.abs((p.latitude||0)-(q.latitude||0)) < 0.00005 && Math.abs((p.longitude||0)-(q.longitude||0)) < 0.00005)) shared++;
+      }
+      const sharedRatio = shared / Math.max(1, aPts.length);
+      candidates.push({ alt, sig, overlapRatio, sharedRatio });
+    };
+
+    // 1) Remove each edge from shortest path.
+    for (let i = 0; i < first.edges.length; i++) {
+      const removed = first.edges[i];
+      const filtered = graph.edges.filter((e) => !(e.from === removed.from && e.to === removed.to && String(e.routeId ?? '') === String(removed.routeId ?? '') && Math.abs((e.distance||0)-(removed.distance||0)) < 0.01));
+      tryAdd(dijkstra(graph.nodes, filtered, sourceNode, destNode));
     }
-    candidates.sort((a,b) => (a.overlapRatio - b.overlapRatio) || (a.alt.distance - b.alt.distance));
+    // 2) Remove contiguous chunks (helps ring routes).
+    const chunk = Math.max(1, Math.floor(first.edges.length / 3));
+    for (let i = 0; i < first.edges.length; i += chunk) {
+      const removedSet = new Set(first.edges.slice(i, i + chunk).map((e) => `${e.from}->${e.to}:${e.routeId ?? ''}:${e.distance}`));
+      const filtered = graph.edges.filter((e) => !removedSet.has(`${e.from}->${e.to}:${e.routeId ?? ''}:${e.distance}`));
+      tryAdd(dijkstra(graph.nodes, filtered, sourceNode, destNode));
+    }
+    // 3) Penalize shortest-path edges heavily (keeps graph connected but prefers other side).
+    const penalized = graph.edges.map((e) => {
+      const onPath = first.edges.some((f) => f.from === e.from && f.to === e.to);
+      return onPath ? { ...e, distance: (e.distance || 0) * 5 + 50 } : e;
+    });
+    const pen = dijkstra(graph.nodes, penalized, sourceNode, destNode);
+    if (pen) {
+      // restore real distance from geometry
+      let real = 0;
+      const g = pen.geometry || [];
+      for (let i=1;i<g.length;i++) real += haversine({lat:g[i-1].latitude,lng:g[i-1].longitude},{lat:g[i].latitude,lng:g[i].longitude});
+      if (real > 0) pen.distance = real;
+      // restore edge distances from original graph
+      pen.edges = pen.edges.map((e) => {
+        const orig = graph.edges.find((o) => o.from === e.from && o.to === e.to && Math.abs((o.distance||0) - ((e.distance||0)-0)) >= 0) || graph.edges.find((o)=>o.from===e.from&&o.to===e.to);
+        return orig ? { ...e, distance: orig.distance, geometry: orig.geometry, routeId: orig.routeId, bidirectional: orig.bidirectional, routeName: orig.routeName } : e;
+      });
+      // recompute distance from original edges if available
+      const edgeSum = pen.edges.reduce((sum,e)=>sum + (Number(e.distance)||0), 0);
+      if (edgeSum > 0) pen.distance = edgeSum;
+      tryAdd(pen);
+    }
+
+    candidates.sort((a,b) => (a.sharedRatio - b.sharedRatio) || (a.overlapRatio - b.overlapRatio) || (a.alt.distance - b.alt.distance));
     for (const c of candidates) {
       if (results.length >= maxRoutes) break;
       if (seen.has(c.sig)) continue;
-      // require some difference for "two possibilities"
-      if (c.overlapRatio > 0.9) continue;
+      // accept if meaningfully different (not almost identical)
+      if (c.sharedRatio > 0.92 && c.overlapRatio > 0.92) continue;
       seen.add(c.sig);
       results.push(c.alt);
     }
