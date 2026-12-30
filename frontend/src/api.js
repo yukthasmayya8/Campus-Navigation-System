@@ -267,3 +267,8 @@ export const listUsers = () => api('/admin/users').then((d) => d.items);
 export const createUser = (body) => api('/admin/users', { method: 'POST', body });
 export const updateUser = (id, body) => api(`/admin/users/${id}`, { method: 'PATCH', body });
 export const getAuditLogs = (params = {}) => api(`/admin/audit-logs${qs({ limit: 20, offset: 0, ...params })}`);
+
+
+/* Admin: calculated route previews */
+export const adminCalculatedPairs = (limit = 60) => api(`/admin/routes-calculated/pairs${qs({ limit })}`);
+export const adminCalculatedPreview = (from, to) => api(`/admin/routes-calculated/preview${qs({ from, to })}`);

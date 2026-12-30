@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import TopNav from '../components/TopNav.jsx';
 import LocationManager from '../components/admin/LocationManager.jsx';
@@ -121,6 +121,7 @@ export default function AdminHome() {
               {isSuperAdmin && <span className="tag warn">Super Admin</span>}
             </span>
             <Link to="/admin/record" className="navlink">Record</Link>
+            <Link to="/admin/route-review" className="navlink">Route Review</Link>
             <button type="button" onClick={handleLogout} style={{ minHeight: 38 }}>Logout</button>
           </div>
         )}
@@ -180,3 +181,4 @@ export default function AdminHome() {
     </div>
   );
 }
+

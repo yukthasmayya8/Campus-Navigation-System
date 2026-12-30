@@ -581,6 +581,67 @@ async function calculateGraphRoute(fromId, toId) {
  * Get eligible recorded routes between two locations (existing functionality)
  * plus graph-computed alternatives.
  */
+
+async function listCalculatedPairs(limit = 60) {
+  const locRes = await query(`SELECT location_id, name, latitude, longitude FROM locations WHERE status='active' AND deleted_at IS NULL ORDER BY name`);
+  const locs = locRes.rows;
+  const graph = await buildWalkingGraphFromPublished();
+  if (!graph?.nodes?.length) return [];
+  const direct = await query(`SELECT source_location_id, destination_location_id, directionality FROM routes WHERE status='active' AND deleted_at IS NULL`);
+  const hasDirect = new Set();
+  for (const r of direct.rows) {
+    const a = Number(r.source_location_id), b = Number(r.destination_location_id);
+    hasDirect.add(`${a}-${b}`);
+    if (r.directionality === 'bidirectional') hasDirect.add(`${b}-${a}`);
+  }
+  const nodeForLocation = (loc) => {
+    const exact = graph.nodes.find((n) => Number(n.locationId) === Number(loc.location_id));
+    if (exact) return { node: exact.id, distance: 0 };
+    let bestNode = null; let bestDist = Infinity;
+    for (const node of graph.nodes) {
+      const d = haversine({ lat: node.lat, lng: node.lng }, { lat: loc.latitude, lng: loc.longitude });
+      if (d < bestDist) { bestDist = d; bestNode = node.id; }
+    }
+    return bestNode != null && bestDist <= config.graphMaxSnapM ? { node: bestNode, distance: bestDist } : null;
+  };
+  const nodeMap = new Map();
+  for (const l of locs) nodeMap.set(Number(l.location_id), nodeForLocation(l));
+
+  const items = [];
+  for (let i = 0; i < locs.length; i++) {
+    for (let j = i + 1; j < locs.length; j++) {
+      const a = locs[i], b = locs[j];
+      const aid = Number(a.location_id), bid = Number(b.location_id);
+      if (hasDirect.has(`${aid}-${bid}`) && hasDirect.has(`${bid}-${aid}`)) continue;
+      const na = nodeMap.get(aid), nb = nodeMap.get(bid);
+      if (!na || !nb || na.node === nb.node) continue;
+      const result = dijkstra(graph.nodes, graph.edges, na.node, nb.node);
+      if (!result) continue;
+      items.push({
+        fromId: aid, toId: bid,
+        fromName: a.name, toName: b.name,
+        distanceMeters: Math.round(result.distance || 0),
+        hasDirectForward: hasDirect.has(`${aid}-${bid}`),
+        hasDirectReverse: hasDirect.has(`${bid}-${aid}`),
+        pointsCount: (result.geometry || []).length,
+      });
+      if (items.length >= limit) return items;
+    }
+  }
+  return items;
+}
+
+async function getCalculatedPreview(fromId, toId) {
+  const direct = await alternatives(fromId, toId, {});
+  const graphRoutes = await calculateGraphRoutes(fromId, toId, 2);
+  return {
+    fromId, toId,
+    directRecordedCount: direct.length,
+    directRecorded: direct,
+    graphRoutes,
+    hasDirectRecorded: direct.length > 0,
+  };
+}
 async function getEligibleRoutes(fromId, toId, prefs = {}) {
   if (fromId === toId) throw badRequest('Start and destination must be different');
 
@@ -604,5 +665,6 @@ async function getEligibleRoutes(fromId, toId, prefs = {}) {
   return { items: [], graphRoutes: [], message: 'No verified route is currently available between these locations.' };
 }
 
-module.exports = { publishedForOffline, alternatives, listAdmin, getAdmin, createDraft, appendPoints, update, changeStatus, discardDraft, softDelete, moveToTrash: softDelete, listTrash, restoreDeleted, restoreFromTrash: restoreDeleted, purgeDeleted, approve, restore, history, getVersion, compare, buildWalkingGraphFromPublished, calculateGraphRoute, calculateGraphRoutes, getEligibleRoutes };
+module.exports = { publishedForOffline, alternatives, listAdmin, getAdmin, createDraft, appendPoints, update, changeStatus, discardDraft, softDelete, moveToTrash: softDelete, listTrash, restoreDeleted, restoreFromTrash: restoreDeleted, purgeDeleted, approve, restore, history, getVersion, compare, buildWalkingGraphFromPublished, calculateGraphRoute, calculateGraphRoutes, getEligibleRoutes, listCalculatedPairs, getCalculatedPreview };
+
 

@@ -104,6 +104,17 @@ router.get('/routes', requireAdmin, asyncHandler(async (req, res) => {
   }).merge(S.pagination).parse(req.query);
   res.json(await routes.listAdmin(q));
 }));
+router.get('/routes-calculated/pairs', requireAdmin, asyncHandler(async (req, res) => {
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 60));
+  const items = await routes.listCalculatedPairs(limit);
+  res.json({ items });
+}));
+router.get('/routes-calculated/preview', requireAdmin, asyncHandler(async (req, res) => {
+  const q = z.object({ from: id, to: id }).safeParse(req.query);
+  if (!q.success) throw badRequest('Query parameters "from" and "to" must be location IDs');
+  const data = await routes.getCalculatedPreview(q.data.from, q.data.to);
+  res.json(data);
+}));
 router.get('/routes/:id', requireAdmin, asyncHandler(async (req, res) => res.json(await routes.getAdmin(id.parse(req.params.id)))));
 router.post('/routes', requireAdmin, asyncHandler(async (req, res) =>
   res.status(201).json(await routes.createDraft(req.user, S.routeCreate.parse(req.body)))));

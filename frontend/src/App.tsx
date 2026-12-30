@@ -5,6 +5,7 @@ import BuildingInfoPage from './pages/BuildingInfoPage.jsx';
 import AdminLogin from './pages/AdminLogin.jsx';
 import AdminHome from './pages/AdminHome.jsx';
 import AdminRecorder from './pages/AdminRecorder.jsx';
+import AdminRouteReview from './pages/AdminRouteReview.jsx';
 import AdminResetPassword from './pages/AdminResetPassword.jsx';
 
 export default function App() {
