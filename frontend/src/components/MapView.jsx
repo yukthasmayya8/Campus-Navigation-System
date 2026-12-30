@@ -198,11 +198,12 @@ export default function MapView({
     const colorFor = (r) => {
       const d = Number(r?.distanceMeters);
       if (!Number.isFinite(d) || !distances.length || minD <= 0) return '#1e8e3e';
+      const diff = d - minD;
       const ratio = d / minD;
-      // Relative to shortest available route (avoid marking both as far when close).
-      if (ratio <= 1.10 || d === minD) return '#1e8e3e'; // near/shorter
-      if (ratio <= 1.35) return '#f59e0b'; // medium
-      return '#dc2626'; // far/longer
+      // Use absolute + relative difference; small gaps (e.g. 210m vs 230m) should both be Near.
+      if (d === minD || diff <= 40 || ratio <= 1.10) return '#1e8e3e'; // near
+      if (diff <= 120 || ratio <= 1.30) return '#f59e0b'; // medium
+      return '#dc2626'; // far
     };
 
     // Draw all alternative routes simultaneously (when provided), then selected on top.

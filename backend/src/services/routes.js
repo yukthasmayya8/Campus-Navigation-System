@@ -560,8 +560,8 @@ async function calculateGraphRoutes(fromId, toId, maxRoutes = 2) {
     for (const c of candidates) {
       if (results.length >= maxRoutes) break;
       if (seen.has(c.sig)) continue;
-      // accept if meaningfully different (not almost identical)
-      if (c.sharedRatio > 0.92 && c.overlapRatio > 0.92) continue;
+      // accept only if meaningfully different (real alternate, not same route)
+      if (c.sharedRatio > 0.80 || c.overlapRatio > 0.85) continue;
       seen.add(c.sig);
       results.push(c.alt);
     }

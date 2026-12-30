@@ -974,15 +974,24 @@ export default function PublicPage() {
         displayedRoutes = graphOptions;
         setRouteMsg(data.message || 'Showing path(s) via verified walking network.');
       } else if (displayedRoutes.length > 0) {
-        // Add only distinct graph alternatives (e.g. other side/circular path). Skip duplicates.
+        // Add only distinct graph alternatives (e.g. other side/circular path). Skip duplicates/same-path.
+        const pathOverlap = (aPts, bPts) => {
+          if (!aPts.length || !bPts.length) return 0;
+          let shared = 0;
+          for (const p of aPts) {
+            if (bPts.some((q) => Math.abs((p.latitude||0)-(q.latitude||0)) < 0.00012 && Math.abs((p.longitude||0)-(q.longitude||0)) < 0.00012)) shared++;
+          }
+          return shared / Math.max(1, aPts.length);
+        };
         for (const graphOption of graphOptions) {
           const gp = Array.isArray(graphOption.points) ? graphOption.points : [];
           const isDup = displayedRoutes.some((r) => {
             const rp = Array.isArray(r.points) ? r.points : [];
             if (!rp.length || !gp.length) return false;
-            const sameDist = Math.abs((Number(r.distanceMeters)||0) - (Number(graphOption.distanceMeters)||0)) < 15;
-            const sameEnds = Math.abs((rp[0]?.latitude||0)-(gp[0]?.latitude||0)) < 0.0002 && Math.abs((rp[0]?.longitude||0)-(gp[0]?.longitude||0)) < 0.0002 && Math.abs((rp[rp.length-1]?.latitude||0)-(gp[gp.length-1]?.latitude||0)) < 0.0002 && Math.abs((rp[rp.length-1]?.longitude||0)-(gp[gp.length-1]?.longitude||0)) < 0.0002;
-            const sameShape = rp.length === gp.length && sameEnds && sameDist;
+            const sameDist = Math.abs((Number(r.distanceMeters)||0) - (Number(graphOption.distanceMeters)||0)) < 25;
+            const overlapA = pathOverlap(gp, rp);
+            const overlapB = pathOverlap(rp, gp);
+            const sameShape = (overlapA > 0.75 && overlapB > 0.75 && sameDist);
             return sameShape;
           });
           if (!isDup) displayedRoutes = [...displayedRoutes, graphOption];
@@ -996,15 +1005,29 @@ export default function PublicPage() {
       const sigOf = (r) => {
         const pts = Array.isArray(r?.points) ? r.points : [];
         const a = pts[0]; const b = pts[pts.length - 1];
-        const key = [r?.routeId ?? '', Number(r?.distanceMeters)||0, pts.length,
+        const key = [Number(r?.distanceMeters)||0, pts.length,
           a?.latitude?.toFixed?.(5), a?.longitude?.toFixed?.(5), b?.latitude?.toFixed?.(5), b?.longitude?.toFixed?.(5)].join('|');
         return key;
+      };
+      const overlap = (aPts, bPts) => {
+        if (!aPts.length || !bPts.length) return 0;
+        let shared = 0;
+        for (const p of aPts) {
+          if (bPts.some((q) => Math.abs((p.latitude||0)-(q.latitude||0)) < 0.00012 && Math.abs((p.longitude||0)-(q.longitude||0)) < 0.00012)) shared++;
+        }
+        return shared / Math.max(1, aPts.length);
       };
       const deduped = [];
       for (const r of normalized) {
         const idKey = String(r?.routeId ?? '');
         const sig = sigOf(r);
-        if ((idKey && seen.has('id:'+idKey)) || seen.has('sig:'+sig)) continue;
+        const pts = Array.isArray(r?.points) ? r.points : [];
+        const isDup = (idKey && seen.has('id:'+idKey)) || seen.has('sig:'+sig) || deduped.some((x) => {
+          const xp = Array.isArray(x?.points) ? x.points : [];
+          const sameDist = Math.abs((Number(x?.distanceMeters)||0) - (Number(r?.distanceMeters)||0)) < 25;
+          return sameDist && overlap(pts, xp) > 0.75 && overlap(xp, pts) > 0.75;
+        });
+        if (isDup) continue;
         if (idKey) seen.add('id:'+idKey);
         seen.add('sig:'+sig);
         deduped.push(r);
@@ -1619,9 +1642,13 @@ export default function PublicPage() {
                 const ds = visibleRoutes.map((x) => Number(x?.distanceMeters)).filter((n) => Number.isFinite(n) && n > 0);
                 const minD = ds.length ? Math.min(...ds) : 0;
                 const d = Number(r?.distanceMeters);
+                const diff = (Number.isFinite(d) && minD > 0) ? (d - minD) : 0;
                 const ratio = (Number.isFinite(d) && minD > 0) ? (d / minD) : 1;
-                const color = (!Number.isFinite(d) || !ds.length || minD <= 0) ? '#1e8e3e' : ((ratio <= 1.10 || d === minD) ? '#1e8e3e' : (ratio <= 1.35 ? '#b45309' : '#dc2626'));
-                const label = (!Number.isFinite(d) || !ds.length || minD <= 0) ? 'Near' : ((ratio <= 1.10 || d === minD) ? 'Near' : (ratio <= 1.35 ? 'Medium' : 'Far'));
+                // Use both absolute and relative difference; small differences should not be called Far.
+                const isNear = !Number.isFinite(d) || !ds.length || minD <= 0 || d === minD || diff <= 40 || ratio <= 1.10;
+                const isMedium = !isNear && (diff <= 120 || ratio <= 1.30);
+                const color = isNear ? '#1e8e3e' : (isMedium ? '#b45309' : '#dc2626');
+                const label = isNear ? 'Near' : (isMedium ? 'Medium' : 'Far');
                 return (
                 <button key={r.routeId} type="button" className={`route-card${selected?.routeId === r.routeId ? ' selected' : ''}`} onClick={() => chooseRoute(r)}>
                   <div className="route-card-name" style={{ alignItems: 'flex-start' }}>
