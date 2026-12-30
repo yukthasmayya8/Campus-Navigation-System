@@ -1674,7 +1674,7 @@ export default function PublicPage() {
                   <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
                     Start: {navSourceLabel} · Total route: {formatDistance(selected.distanceMeters)}
                   </div>
-                  {selected.waypoints?.length > 0 && null}
+                  {Array.isArray(selected.waypoints) && selected.waypoints.filter((w) => w?.name && w.name !== startSel?.label && w.name !== destSel?.label).length > 0 && (<div className="muted" style={{ fontSize: 12, marginTop: 6 }}><strong>Landmarks on this route:</strong> {selected.waypoints.filter((w) => w?.name && w.name !== startSel?.label && w.name !== destSel?.label).map((w) => w.name).join(' -> ')}</div>)}
                 </div>
                 {selectedHasGap && (
                   <div className="alert warn">
@@ -1817,7 +1817,7 @@ export default function PublicPage() {
                     ) : compass.supported ? (
                       <button type="button" className="link" style={{ textAlign: 'left' }} onClick={compass.requestPermission}>Enable compass heading</button>
                     ) : null}
-                    {upcomingWaypoints.length > 1 && <div className="nav-detail-row"><span>Upcoming</span><span style={{ fontSize: 12 }}>{upcomingWaypoints.map((w) => w.name).join(' ? ')}</span></div>}
+                    {upcomingWaypoints.length > 1 && <div className="nav-detail-row"><span>Upcoming</span><span style={{ fontSize: 12 }}>{upcomingWaypoints.map((w) => w.name).join(' -> ')}</span></div>}
                     {rawGps && <div className="nav-detail-row mono" style={{ fontSize: 11 }}><span>Device GPS</span><span>{formatFixLine(rawGps)}</span></div>}
                     {filteredGps && <div className="nav-detail-row mono" style={{ fontSize: 11 }}><span>Route fix</span><span>{formatFixLine(filteredGps)}</span></div>}
                     <div className="nav-detail-row mono" style={{ fontSize: 11 }}><span>GPS state</span><span>{gpsState}</span></div>
@@ -2077,6 +2077,7 @@ export default function PublicPage() {
     </div>
   );
 }
+
 
 
 

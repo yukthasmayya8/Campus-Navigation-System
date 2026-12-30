@@ -50,9 +50,7 @@ export default function RouteFacts({ route, showDistance = true, detailed = fals
       <div className="route-chips">
         <TriChip value={route?.hasStairs} yes="Stairs" no="Step-free" unknown={null} tone="red" />
         <TriChip value={route?.hasRamp} yes="Ramp" no={detailed ? 'No ramp' : ''} unknown={null} />
-        {route?.waypoints?.length > 0 && (
-          <span className="chip blue">Via {route.waypoints.length} stop{route.waypoints.length > 1 ? 's' : ''}</span>
-        )}
+        {/* stops/landmarks shown in preview instead of generic count */}
         {/* reversed hidden (routes are bidirectional) */}
       </div>
     </>
