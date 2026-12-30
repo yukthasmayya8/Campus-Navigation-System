@@ -970,12 +970,14 @@ export default function PublicPage() {
         isGraphRoute: true,
       }));
 
-      if (!displayedRoutes.length && graphOptions.length) {
+      const recordedRoutes = displayedRoutes.filter((r) => !r?.isGraphRoute);
+      if (!recordedRoutes.length && graphOptions.length) {
         // Use connected graph path(s) only when there is no direct recorded route.
         displayedRoutes = graphOptions;
         setRouteMsg(data.message || 'Showing path(s) via verified walking network.');
-      } else if (displayedRoutes.length > 0) {
+      } else {
         // Recorded routes exist: do not show connected/calculated graph paths.
+        displayedRoutes = recordedRoutes;
         setRouteMsg(data.message || (data.offline ? 'Showing verified routes saved on this device (offline).' : ''));
       }
 
