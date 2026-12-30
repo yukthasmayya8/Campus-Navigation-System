@@ -172,6 +172,14 @@ The frontend is a Vite-built React single-page application; Leaflet renders maps
 - **Admin recorder waypoint persistence**: Landmarks added during recording are saved as locations and persisted as route waypoints on the draft route (publish still required for public/graph routing).
 - **Location issue reporting**: Public users can submit location/GPS issue reports (queued offline when needed); admins can triage reports in the dashboard.
 
+- **Automatic location detection + nearest start**: Public planner auto-detects GPS location (including outside campus) and auto-selects nearest building as start in auto mode (no GPS snapping; manual start still respected).
+- **All route alternatives shown**: Route planner shows available recorded alternatives (and distinct connected graph alternatives when needed) instead of only one shortest route; users can select preferred route.
+- **Near/Medium/Far route labeling**: Routes are color-labeled by relative distance (Near/Medium/Far) with route name coloring and distance/time shown for options.
+- **Duplicate/redundant route cleanup**: Duplicate route options are filtered; reversed/covered labels removed from route option display to reduce confusion.
+- **2 connected graph alternatives (circular paths)**: Backend graph routing can return up to 2 distinct connected alternatives when the recorded graph contains another side/path.
+- **Off-route correction using recorded routes**: Sustained wrong-direction/off-route detection triggers warning and recalculates/corrects using recorded/connected routes from current GPS position to destination (no invented paths).
+- **Live navigation panel collapse**: Navigation panel can be minimized/collapsed and restored to show more map during live navigation.
+
 ---
 
 ### Data model
