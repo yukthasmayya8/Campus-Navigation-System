@@ -971,31 +971,11 @@ export default function PublicPage() {
       }));
 
       if (!displayedRoutes.length && graphOptions.length) {
+        // Use connected graph path(s) only when there is no direct recorded route.
         displayedRoutes = graphOptions;
         setRouteMsg(data.message || 'Showing path(s) via verified walking network.');
       } else if (displayedRoutes.length > 0) {
-        // Add only distinct graph alternatives (e.g. other side/circular path). Skip duplicates/same-path.
-        const pathOverlap = (aPts, bPts) => {
-          if (!aPts.length || !bPts.length) return 0;
-          let shared = 0;
-          for (const p of aPts) {
-            if (bPts.some((q) => Math.abs((p.latitude||0)-(q.latitude||0)) < 0.00012 && Math.abs((p.longitude||0)-(q.longitude||0)) < 0.00012)) shared++;
-          }
-          return shared / Math.max(1, aPts.length);
-        };
-        for (const graphOption of graphOptions) {
-          const gp = Array.isArray(graphOption.points) ? graphOption.points : [];
-          const isDup = displayedRoutes.some((r) => {
-            const rp = Array.isArray(r.points) ? r.points : [];
-            if (!rp.length || !gp.length) return false;
-            const sameDist = Math.abs((Number(r.distanceMeters)||0) - (Number(graphOption.distanceMeters)||0)) < 25;
-            const overlapA = pathOverlap(gp, rp);
-            const overlapB = pathOverlap(rp, gp);
-            const sameShape = (overlapA > 0.75 && overlapB > 0.75 && sameDist);
-            return sameShape;
-          });
-          if (!isDup) displayedRoutes = [...displayedRoutes, graphOption];
-        }
+        // Recorded routes exist: do not show connected/calculated graph paths.
         setRouteMsg(data.message || (data.offline ? 'Showing verified routes saved on this device (offline).' : ''));
       }
 
