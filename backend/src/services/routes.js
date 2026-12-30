@@ -1,4 +1,4 @@
-const config = require('../config');
+﻿const config = require('../config');
 const { query, withTransaction } = require('../db');
 const { badRequest, notFound, conflict, versionConflict } = require('../utils/errors');
 const { reverseRoute, compareRoutes, diffSnapshots, haversine } = require('../utils/geo');
@@ -414,15 +414,13 @@ async function buildWalkingGraphFromPublished() {
 }
 
 /**
- * Calculate a route from source to destination using the walking graph.
- * Returns the full path geometry and metadata, or null when no connected path exists.
+ * Calculate graph route(s) from source to destination using the walking graph.
+ * Returns up to 2 distinct routes when possible (e.g. circular campus paths).
  */
-async function calculateGraphRoute(fromId, toId) {
+async function calculateGraphRoutes(fromId, toId, maxRoutes = 2) {
   const graph = await buildWalkingGraphFromPublished();
-  if (!graph || graph.nodes.length === 0 || graph.edges.length === 0) return null;
+  if (!graph || graph.nodes.length === 0 || graph.edges.length === 0) return [];
 
-  // Find the node indices for the source and destination locations
-  // We need to find which graph nodes are closest to the location coordinates
   const { rows: locRows } = await query(
     `SELECT location_id, name, latitude, longitude, geom FROM locations
       WHERE location_id = ANY($1::bigint[]) AND status='active' AND deleted_at IS NULL`,
@@ -430,22 +428,13 @@ async function calculateGraphRoute(fromId, toId) {
   );
   const locationMap = {};
   for (const loc of locRows) {
-    locationMap[loc.location_id] = {
-      id: loc.location_id,
-      name: loc.name,
-      lat: loc.latitude,
-      lng: loc.longitude,
-    };
+    locationMap[loc.location_id] = { id: loc.location_id, name: loc.name, lat: loc.latitude, lng: loc.longitude };
   }
 
-  // Prefer the landmark node that was created for this exact locationId. Only
-  // fall back to a nearby graph node when it is within the configured snap
-  // distance, so a building is never attached to an unrelated path.
   const nodeForLocation = (locId, loc) => {
     const exact = graph.nodes.find((n) => Number(n.locationId) === Number(locId));
     if (exact) return { node: exact.id, distance: 0 };
-    let bestNode = null;
-    let bestDist = Infinity;
+    let bestNode = null; let bestDist = Infinity;
     for (const node of graph.nodes) {
       const d = haversine({ lat: node.lat, lng: node.lng }, { lat: loc.lat, lng: loc.lng });
       if (d < bestDist) { bestDist = d; bestNode = node.id; }
@@ -454,64 +443,97 @@ async function calculateGraphRoute(fromId, toId) {
   };
 
   const locationToNode = {};
-  for (const [locId, loc] of Object.entries(locationMap)) {
-    locationToNode[locId] = { ...nodeForLocation(locId, loc), loc };
-  }
-
-  // Check that both locations have connected graph nodes within the snap limit.
-  if (!locationToNode[fromId] || !locationToNode[toId]) return null;
-  if (locationToNode[fromId].node === null || locationToNode[toId].node === null) return null;
-  if (locationToNode[fromId].distance > config.graphMaxSnapM || locationToNode[toId].distance > config.graphMaxSnapM) return null;
+  for (const [locId, loc] of Object.entries(locationMap)) locationToNode[locId] = { ...nodeForLocation(locId, loc), loc };
+  if (!locationToNode[fromId] || !locationToNode[toId]) return [];
+  if (locationToNode[fromId].node === null || locationToNode[toId].node === null) return [];
+  if (locationToNode[fromId].distance > config.graphMaxSnapM || locationToNode[toId].distance > config.graphMaxSnapM) return [];
 
   const sourceNode = locationToNode[fromId].node;
   const destNode = locationToNode[toId].node;
+  if (sourceNode === destNode) return [];
 
-  if (sourceNode === destNode) return null; // no walkable path, never a zero-length fake route
+  const results = [];
+  const seen = new Set();
+  const edgeKey = (e) => `${e.from}->${e.to}:${e.routeId ?? ''}`;
+  const pathSig = (res) => res.edges.map(edgeKey).join('|');
 
-  // Run Dijkstra
-  const result = dijkstra(graph.nodes, graph.edges, sourceNode, destNode);
-  if (!result) return null;
+  const buildOut = async (result) => {
+    const pathGeometry = result.geometry.length > 0 ? result.geometry : null;
+    const routeIds = [...new Set(result.edges.map((edge) => edge.routeId).filter((routeId) => routeId != null))];
+    let waypoints = [];
+    if (routeIds.length && pathGeometry?.length) {
+      const { rows } = await query(
+        `SELECT DISTINCT rw.location_id, l.name, l.latitude, l.longitude
+           FROM route_waypoints rw JOIN locations l ON l.location_id=rw.location_id
+          WHERE rw.route_id=ANY($1::bigint[]) AND l.status='active' AND l.deleted_at IS NULL`,
+        [routeIds]);
+      waypoints = rows.map((row) => {
+        let nearestIndex = -1; let nearestDistance = Infinity;
+        pathGeometry.forEach((point, index) => {
+          const distance = haversine({ lat: point.latitude, lng: point.longitude }, { lat: row.latitude, lng: row.longitude });
+          if (distance < nearestDistance) { nearestDistance = distance; nearestIndex = index; }
+        });
+        return nearestDistance <= config.graphMaxSnapM ? { locationId: row.location_id, name: row.name, index: nearestIndex } : null;
+      }).filter(Boolean).sort((a, b) => a.index - b.index)
+        .map(({ locationId, name }, index) => ({ locationId, name, sequenceNumber: index + 1 }));
+    }
+    return {
+      nodes: result.nodes,
+      edges: result.edges,
+      distance: result.distance,
+      geometry: pathGeometry,
+      waypoints,
+      sourceEntrance: { latitude: graph.nodes[sourceNode].lat, longitude: graph.nodes[sourceNode].lng },
+      destinationEntrance: { latitude: graph.nodes[destNode].lat, longitude: graph.nodes[destNode].lng },
+      sourceDistanceMeters: Math.round(locationToNode[fromId].distance),
+      destinationDistanceMeters: Math.round(locationToNode[toId].distance),
+      sourceLocationId: fromId,
+      destinationLocationId: toId,
+      sourceName: locationMap[fromId] ? locationMap[fromId].name : '',
+      destName: locationMap[toId] ? locationMap[toId].name : '',
+      routeNote: result.note || '',
+    };
+  };
 
-  // Enhance result with location names and format
-  const pathGeometry = result.geometry.length > 0 ? result.geometry : null;
+  const first = dijkstra(graph.nodes, graph.edges, sourceNode, destNode);
+  if (!first) return [];
+  results.push(first); seen.add(pathSig(first));
 
-  const routeIds = [...new Set(result.edges.map((edge) => edge.routeId).filter((routeId) => routeId != null))];
-  let waypoints = [];
-  if (routeIds.length && pathGeometry?.length) {
-    const { rows } = await query(
-      `SELECT DISTINCT rw.location_id, l.name, l.latitude, l.longitude
-         FROM route_waypoints rw JOIN locations l ON l.location_id=rw.location_id
-        WHERE rw.route_id=ANY($1::bigint[]) AND l.status='active' AND l.deleted_at IS NULL`,
-      [routeIds]);
-    waypoints = rows.map((row) => {
-      let nearestIndex = -1; let nearestDistance = Infinity;
-      pathGeometry.forEach((point, index) => {
-        const distance = haversine({ lat: point.latitude, lng: point.longitude }, { lat: row.latitude, lng: row.longitude });
-        if (distance < nearestDistance) { nearestDistance = distance; nearestIndex = index; }
-      });
-      return nearestDistance <= config.graphMaxSnapM
-        ? { locationId: row.location_id, name: row.name, index: nearestIndex }
-        : null;
-    }).filter(Boolean).sort((a, b) => a.index - b.index)
-      .map(({ locationId, name }, index) => ({ locationId, name, sequenceNumber: index + 1 }));
+  // Simple alternatives: remove each edge from the shortest path once and rerun Dijkstra.
+  // This surfaces the other side of a circular campus when it exists.
+  if (maxRoutes > 1) {
+    const candidates = [];
+    for (let i = 0; i < first.edges.length; i++) {
+      const removed = first.edges[i];
+      const filtered = graph.edges.filter((e) => !(e.from === removed.from && e.to === removed.to && String(e.routeId ?? '') === String(removed.routeId ?? '') && e.distance === removed.distance));
+      const alt = dijkstra(graph.nodes, filtered, sourceNode, destNode);
+      if (!alt) continue;
+      const sig = pathSig(alt);
+      if (seen.has(sig)) continue;
+      // avoid near-duplicate paths (same distance and mostly same edges)
+      const overlap = alt.edges.filter((e) => first.edges.some((f) => f.from === e.from && f.to === e.to)).length;
+      const overlapRatio = overlap / Math.max(1, Math.min(alt.edges.length, first.edges.length));
+      candidates.push({ alt, sig, overlapRatio });
+    }
+    candidates.sort((a,b) => (a.overlapRatio - b.overlapRatio) || (a.alt.distance - b.alt.distance));
+    for (const c of candidates) {
+      if (results.length >= maxRoutes) break;
+      if (seen.has(c.sig)) continue;
+      // require some difference for "two possibilities"
+      if (c.overlapRatio > 0.9) continue;
+      seen.add(c.sig);
+      results.push(c.alt);
+    }
   }
 
-  return {
-    nodes: result.nodes,
-    edges: result.edges,
-    distance: result.distance,
-    geometry: pathGeometry,
-    waypoints,
-    sourceEntrance: { latitude: graph.nodes[sourceNode].lat, longitude: graph.nodes[sourceNode].lng },
-    destinationEntrance: { latitude: graph.nodes[destNode].lat, longitude: graph.nodes[destNode].lng },
-    sourceDistanceMeters: Math.round(locationToNode[fromId].distance),
-    destinationDistanceMeters: Math.round(locationToNode[toId].distance),
-    sourceLocationId: fromId,
-    destinationLocationId: toId,
-    sourceName: locationMap[fromId] ? locationMap[fromId].name : '',
-    destName: locationMap[toId] ? locationMap[toId].name : '',
-    routeNote: result.note || '',
-  };
+  const out = [];
+  for (const r of results) out.push(await buildOut(r));
+  return out;
+}
+
+async function calculateGraphRoute(fromId, toId) {
+  const routes = await calculateGraphRoutes(fromId, toId, 1);
+  return routes[0] || null;
 }
 
 /**
@@ -524,20 +546,22 @@ async function getEligibleRoutes(fromId, toId, prefs = {}) {
   // First, try existing recorded routes
   const existing = await alternatives(fromId, toId, prefs);
 
-  // Then, try graph-based route
-  const graphRoute = await calculateGraphRoute(fromId, toId);
+  // Then, try graph-based route(s) (can provide 2 circular alternatives).
+  const graphRoutes = await calculateGraphRoutes(fromId, toId, 2);
+  const graphRoute = graphRoutes[0] || null;
 
-  // Combine: existing routes take priority, graph route as fallback
+  // Combine: existing routes take priority, graph route(s) as alternatives/fallback.
   if (existing.length > 0) {
-    return { items: existing, graphRoute };
+    return { items: existing, graphRoute, graphRoutes };
   }
 
-  // No existing routes, return graph route if available
-  if (graphRoute) {
-    return { items: [], graphRoute, message: 'No explicitly recorded route, but a path exists via the walking network.' };
+  // No existing routes, return graph route(s) if available
+  if (graphRoutes.length > 0) {
+    return { items: [], graphRoute, graphRoutes, message: 'No explicitly recorded route, but path(s) exist via the verified walking network.' };
   }
 
-  return { items: [], message: 'No verified route is currently available between these locations.' };
+  return { items: [], graphRoutes: [], message: 'No verified route is currently available between these locations.' };
 }
 
-module.exports = { publishedForOffline, alternatives, listAdmin, getAdmin, createDraft, appendPoints, update, changeStatus, discardDraft, softDelete, moveToTrash: softDelete, listTrash, restoreDeleted, restoreFromTrash: restoreDeleted, purgeDeleted, approve, restore, history, getVersion, compare, buildWalkingGraphFromPublished, calculateGraphRoute, getEligibleRoutes };
+module.exports = { publishedForOffline, alternatives, listAdmin, getAdmin, createDraft, appendPoints, update, changeStatus, discardDraft, softDelete, moveToTrash: softDelete, listTrash, restoreDeleted, restoreFromTrash: restoreDeleted, purgeDeleted, approve, restore, history, getVersion, compare, buildWalkingGraphFromPublished, calculateGraphRoute, calculateGraphRoutes, getEligibleRoutes };
+

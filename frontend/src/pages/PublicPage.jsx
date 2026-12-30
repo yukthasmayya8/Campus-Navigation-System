@@ -949,19 +949,17 @@ export default function PublicPage() {
     try {
       const data = await getRoutes(startSel.id, destSel.id, prefs);
       if (seq !== reqSeq.current) return;
-      // Recorded routes take priority; fall back to graph route if available.
+      // Recorded routes take priority; fall back to graph route(s) if available.
       let displayedRoutes = Array.isArray(data.items) ? data.items : (data.items?.items || []);
-      let graphRoute = data.graphRoute || data.items?.graphRoute;
-
-      // Include graph-computed route as an extra option when available (multi-route suggestion).
-      const graphOption = graphRoute ? {
-        routeId: `graph-${graphRoute.distance || 'net'}`,
-        routeName: 'Walking network path (connected routes)',
-        points: graphRoute.geometry || [],
-        segments: [graphRoute.geometry || []],
-        waypoints: graphRoute.waypoints || [],
-        navigationDestinationEntrance: graphRoute.destinationEntrance || null,
-        distanceMeters: graphRoute.distance || 0,
+      const graphRoutes = Array.isArray(data.graphRoutes) ? data.graphRoutes : (data.graphRoute ? [data.graphRoute] : (data.items?.graphRoute ? [data.items.graphRoute] : []));
+      const graphOptions = graphRoutes.filter(Boolean).map((gr, idx) => ({
+        routeId: `graph-${gr.distance || 'net'}-${idx}`,
+        routeName: graphRoutes.length > 1 ? `Walking network path (option ${idx + 1})` : 'Walking network path (connected routes)',
+        points: gr.geometry || [],
+        segments: [gr.geometry || []],
+        waypoints: gr.waypoints || [],
+        navigationDestinationEntrance: gr.destinationEntrance || null,
+        distanceMeters: gr.distance || 0,
         hasStairs: null,
         hasRamp: null,
         isCovered: null,
@@ -969,14 +967,21 @@ export default function PublicPage() {
         directionality: 'bidirectional',
         sourceLabel: 'Verified walking network',
         isGraphRoute: true,
-      } : null;
+      }));
 
-      if (!displayedRoutes.length && graphOption) {
-        displayedRoutes = [graphOption];
-        setRouteMsg('Showing path via verified walking network.');
+      if (!displayedRoutes.length && graphOptions.length) {
+        displayedRoutes = graphOptions;
+        setRouteMsg(data.message || 'Showing path(s) via verified walking network.');
       } else if (displayedRoutes.length > 0) {
-        if (graphOption) {
-          const hasSameShape = displayedRoutes.some((r) => Array.isArray(r.points) && r.points.length === graphOption.points.length);
+        for (const graphOption of graphOptions) {
+          const hasSameShape = displayedRoutes.some((r) => {
+            const rp = Array.isArray(r.points) ? r.points : [];
+            const gp = Array.isArray(graphOption.points) ? graphOption.points : [];
+            if (!rp.length || !gp.length) return false;
+            const sameLen = rp.length === gp.length;
+            const sameDist = Math.abs((Number(r.distanceMeters)||0) - (Number(graphOption.distanceMeters)||0)) < 15;
+            return sameLen && sameDist;
+          });
           if (!hasSameShape) displayedRoutes = [...displayedRoutes, graphOption];
         }
         setRouteMsg(data.message || (data.offline ? 'Showing verified routes saved on this device (offline).' : ''));
