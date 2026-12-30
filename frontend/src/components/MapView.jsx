@@ -197,11 +197,12 @@ export default function MapView({
     const maxD = distances.length ? Math.max(...distances) : 0;
     const colorFor = (r) => {
       const d = Number(r?.distanceMeters);
-      if (!Number.isFinite(d) || minD === maxD) return '#1e8e3e'; // green when only one / unknown
-      const t = (d - minD) / Math.max(1, (maxD - minD));
-      if (t <= 0.34) return '#1e8e3e';      // nearby/shorter
-      if (t <= 0.67) return '#f59e0b';      // intermediate (yellow/orange)
-      return '#dc2626';                      // longer
+      if (!Number.isFinite(d) || !distances.length || minD <= 0) return '#1e8e3e';
+      const ratio = d / minD;
+      // Relative to shortest available route (avoid marking both as far when close).
+      if (ratio <= 1.10 || d === minD) return '#1e8e3e'; // near/shorter
+      if (ratio <= 1.35) return '#f59e0b'; // medium
+      return '#dc2626'; // far/longer
     };
 
     // Draw all alternative routes simultaneously (when provided), then selected on top.

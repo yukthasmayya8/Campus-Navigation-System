@@ -983,19 +983,37 @@ export default function PublicPage() {
       }
 
       const normalized = displayedRoutes.map((r) => normalizeRoute(r) || r).filter(Boolean);
+      // Deduplicate repeated routes (same route id or same path signature).
+      const seen = new Set();
+      const sigOf = (r) => {
+        const pts = Array.isArray(r?.points) ? r.points : [];
+        const a = pts[0]; const b = pts[pts.length - 1];
+        const key = [r?.routeId ?? '', Number(r?.distanceMeters)||0, pts.length,
+          a?.latitude?.toFixed?.(5), a?.longitude?.toFixed?.(5), b?.latitude?.toFixed?.(5), b?.longitude?.toFixed?.(5)].join('|');
+        return key;
+      };
+      const deduped = [];
+      for (const r of normalized) {
+        const idKey = String(r?.routeId ?? '');
+        const sig = sigOf(r);
+        if ((idKey && seen.has('id:'+idKey)) || seen.has('sig:'+sig)) continue;
+        if (idKey) seen.add('id:'+idKey);
+        seen.add('sig:'+sig);
+        deduped.push(r);
+      }
       // Apply client-side preference ordering as a safety net (backend also orders).
       const prefRank = (r) => (
         (prefs.avoidStairs && r?.hasStairs === true ? 10 : 0) +
         (prefs.preferRamp && r?.hasRamp === true ? -1 : 0) +
         (prefs.preferCovered && r?.isCovered === true ? -1 : 0)
       );
-      normalized.sort((a,b) => prefRank(a)-prefRank(b) || ((Number(a.distanceMeters)||0)-(Number(b.distanceMeters)||0)));
+      deduped.sort((a,b) => prefRank(a)-prefRank(b) || ((Number(a.distanceMeters)||0)-(Number(b.distanceMeters)||0)));
 
-      setRoutes(normalized);
-      if (normalized.length > 0) {
-        const first = normalized[0];
+      setRoutes(deduped);
+      if (deduped.length > 0) {
+        const first = deduped[0];
         // Auto-select when only one option; otherwise let user choose (multi-route suggestion).
-        if (normalized.length === 1) {
+        if (deduped.length === 1) {
           setSelected(first);
           selectedRef.current = first;
           setRouteSourceLabel(startSel?.label || first.sourceLabel || '');
@@ -1582,27 +1600,27 @@ export default function PublicPage() {
             </p>
             {visibleRoutes.length > 1 && (
               <div className="muted" style={{ fontSize: 11, marginBottom: 8, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <span><span style={{display:'inline-block',width:8,height:8,borderRadius:99,background:'#1e8e3e',marginRight:4}}></span>Shorter</span>
-                <span><span style={{display:'inline-block',width:8,height:8,borderRadius:99,background:'#f59e0b',marginRight:4}}></span>Medium</span>
-                <span><span style={{display:'inline-block',width:8,height:8,borderRadius:99,background:'#dc2626',marginRight:4}}></span>Longer</span>
+                <span style={{color:'#1e8e3e', fontWeight:600}}>Near</span>
+                <span style={{color:'#b45309', fontWeight:600}}>Medium</span>
+                <span style={{color:'#dc2626', fontWeight:600}}>Far</span>
+                <span>(by distance)</span>
               </div>
             )}
             <div className="route-list">
               {visibleRoutes.map((r) => {
                 const ds = visibleRoutes.map((x) => Number(x?.distanceMeters)).filter((n) => Number.isFinite(n) && n > 0);
                 const minD = ds.length ? Math.min(...ds) : 0;
-                const maxD = ds.length ? Math.max(...ds) : 0;
                 const d = Number(r?.distanceMeters);
-                const t = (Number.isFinite(d) && minD !== maxD) ? (d - minD) / Math.max(1, (maxD - minD)) : 0;
-                const color = (!Number.isFinite(d) || minD === maxD) ? '#1e8e3e' : (t <= 0.34 ? '#1e8e3e' : (t <= 0.67 ? '#f59e0b' : '#dc2626'));
-                const label = (!Number.isFinite(d) || minD === maxD) ? 'Short' : (t <= 0.34 ? 'Shorter' : (t <= 0.67 ? 'Medium' : 'Longer'));
+                const ratio = (Number.isFinite(d) && minD > 0) ? (d / minD) : 1;
+                const color = (!Number.isFinite(d) || !ds.length || minD <= 0) ? '#1e8e3e' : ((ratio <= 1.10 || d === minD) ? '#1e8e3e' : (ratio <= 1.35 ? '#b45309' : '#dc2626'));
+                const label = (!Number.isFinite(d) || !ds.length || minD <= 0) ? 'Near' : ((ratio <= 1.10 || d === minD) ? 'Near' : (ratio <= 1.35 ? 'Medium' : 'Far'));
                 return (
                 <button key={r.routeId} type="button" className={`route-card${selected?.routeId === r.routeId ? ' selected' : ''}`} onClick={() => chooseRoute(r)}>
-                  <div className="route-card-name">
-                    <span style={{ width: 10, height: 10, borderRadius: 999, background: color, display: 'inline-block', flex: '0 0 auto', marginTop: 4 }} aria-label={`${label} route`} title={`${label} route`}></span>
+                  <div className="route-card-name" style={{ alignItems: 'flex-start' }}>
                     <span className={r.isGraphRoute ? 'chip amber' : 'chip green'}>{r.isGraphRoute ? 'Network' : 'Recorded'}</span>
                     {r.reversed && <span className="chip amber">Reverse</span>}
-                    {r.routeName}
+                    <span style={{ color, fontWeight: 700 }}>{r.routeName}</span>
+                    <span className="chip" style={{ marginLeft: 'auto', borderColor: color, color }}>{label}</span>
                   </div>
                   <RouteFacts route={r} />
                 </button>
@@ -1667,7 +1685,7 @@ export default function PublicPage() {
           <div className="stack sm nav-compact">
             {navInfo?.arrived ? (
               <div className="arrived-screen">
-                <div className="arrived-icon">??</div>
+                <div className="arrived-icon">OK</div>
                 <div className="arrived-title">You've arrived!</div>
                 <div className="arrived-sub">Welcome to {destLoc?.name || destSel?.label}. You followed a recorded campus route.</div>
                 <div className="arrived-actions">
@@ -1747,10 +1765,11 @@ export default function PublicPage() {
                 )}
 
                 <div className="nav-quick-controls">
-                  <button type="button" className={headingUp ? 'secondary' : ''} onClick={() => setHeadingUp((v) => !v)} title="Rotate map with your direction">{headingUp ? '?? Heading up' : '?? North up'}</button>
+                  <button type="button" className={headingUp ? 'secondary' : ''} onClick={() => { if (!headingUp && compass.supported && headingInfo.heading == null) compass.requestPermission(); setHeadingUp((v) => !v); }} title="Rotate map with your direction">{headingUp ? 'Heading up' : 'North up'}</button>
                   <button type="button" className={followMe ? 'secondary' : ''} onClick={() => setFollowMe((f) => !f)}>{followMe ? 'Following' : 'Follow me'}</button>
                   <button type="button" onClick={() => { setFollowMe(true); setRecenterNonce((n) => n + 1); }}>Recenter</button>
                   <button type="button" onClick={() => setNavDetailsOpen((v) => !v)}>{navDetailsOpen ? 'Hide details' : 'Details'}</button>
+                  <button type="button" onClick={() => setSheet((s) => (s === 'peek' ? 'half' : 'peek'))}>{sheet === 'peek' ? 'Show panel' : 'Minimize panel'}</button>
                 </div>
 
                 {speechSupported() && (
@@ -1758,21 +1777,21 @@ export default function PublicPage() {
                     <label className="nav-voice-label">Voice</label>
                     <select aria-label="Spoken guidance language" value={voicePref.lang} onChange={(e) => setVoicePref((v) => ({ ...v, lang: e.target.value }))}>
                       <option value="en">English</option>
-                      <option value="kn">?????</option>
+                      <option value="kn">Kannada</option>
                     </select>
                     <select aria-label="Speech speed" value={String(voicePref.rate ?? 0.95)} onChange={(e) => setVoicePref((v) => ({ ...v, rate: Number(e.target.value) }))}>
                       <option value="0.85">Slow</option>
                       <option value="0.95">Normal</option>
                       <option value="1.1">Fast</option>
                     </select>
-                    <button type="button" className={voicePref.enabled ? 'secondary' : ''} onClick={() => setVoicePref((v) => ({ ...v, enabled: !v.enabled }))}>{voicePref.enabled ? '?? On' : '?? Off'}</button>
+                    <button type="button" className={voicePref.enabled ? 'secondary' : ''} onClick={() => setVoicePref((v) => ({ ...v, enabled: !v.enabled }))}>{voicePref.enabled ? 'Voice On' : 'Voice Off'}</button>
                   </div>
                 )}
 
                 {navDetailsOpen && (
                   <div className="nav-details">
-                    <div className="nav-detail-row"><span>Destination</span><strong>{destSel?.label || destLoc?.name || '?'}</strong></div>
-                    <div className="nav-detail-row"><span>Next landmark</span><strong>{nextWaypoint || destSel?.label || '?'}</strong></div>
+                    <div className="nav-detail-row"><span>Destination</span><strong>{destSel?.label || destLoc?.name || '-'}</strong></div>
+                    <div className="nav-detail-row"><span>Next landmark</span><strong>{nextWaypoint || destSel?.label || '-'}</strong></div>
                     <div className="nav-detail-row"><span>Route total</span><span>{formatDistance(selected.distanceMeters)}</span></div>
                     <div className="nav-detail-row"><span>Start</span><span>{navSourceLabel}</span></div>
                     <div className="nav-detail-row"><span>GPS accuracy</span><span><span className={`gps-dot ${Number.isFinite(rawGps?.accuracy) && rawGps.accuracy <= 30 ? 'good' : 'poor'}`} /> {Number.isFinite(rawGps?.accuracy) ? `${Math.round(rawGps.accuracy)} m` : 'unknown'}</span></div>
@@ -1791,7 +1810,7 @@ export default function PublicPage() {
                 )}
 
                 <div className="nav-actions">
-                  <button type="button" onClick={stopNav}>Stop</button>
+                  <button type="button" className="secondary" onClick={stopNav} style={{fontWeight:700}}>Stop navigation</button>
                   <button type="button" className="secondary" onClick={() => { setIssueOpen(true); setIssueForm((f) => ({ ...f, category: 'Other issue', description: `Navigation issue (${selected?.routeName || 'route'}): ` })); }}>Report issue</button>
                 </div>
                 <p className="muted" style={{ fontSize: 11, margin: '4px 0 0' }}>{backgroundHint()}</p>
@@ -2042,6 +2061,7 @@ export default function PublicPage() {
     </div>
   );
 }
+
 
 
 

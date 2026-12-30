@@ -36,7 +36,7 @@ const config = {
   trashRetentionDays: num(process.env.TRASH_RETENTION_DAYS, 30),
   // A building is only snapped onto a recorded walking path when it is this
   // close to it; otherwise no route is invented.
-  graphMaxSnapM: num(process.env.GRAPH_MAX_SNAP_M, 40),
+  graphMaxSnapM: num(process.env.GRAPH_MAX_SNAP_M, 100),
   // Login throttling is easy to raise for automated tests without changing the
   // production default.
   loginRateLimitMax: num(process.env.LOGIN_RATE_LIMIT_MAX, 10),
