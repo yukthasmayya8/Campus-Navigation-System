@@ -54,7 +54,7 @@ export default function RouteFacts({ route, showDistance = true, detailed = fals
         {route?.waypoints?.length > 0 && (
           <span className="chip blue">Via {route.waypoints.length} stop{route.waypoints.length > 1 ? 's' : ''}</span>
         )}
-        {route?.reversed && <span className="chip amber">Reverse direction</span>}
+        {/* reversed hidden (routes are bidirectional) */}
       </div>
     </>
   );

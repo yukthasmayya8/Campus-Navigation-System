@@ -124,6 +124,7 @@ export default function PublicPage() {
   const [followMe, setFollowMe] = useState(true);
   const [headingUp, setHeadingUp] = useState(false);
   const [navDetailsOpen, setNavDetailsOpen] = useState(false);
+  const [navCollapsed, setNavCollapsed] = useState(false);
   const [reroute, setReroute] = useState(null);
   const [recenterNonce, setRecenterNonce] = useState(0);
   const [fitNonce, setFitNonce] = useState(0);
@@ -973,17 +974,7 @@ export default function PublicPage() {
         displayedRoutes = graphOptions;
         setRouteMsg(data.message || 'Showing path(s) via verified walking network.');
       } else if (displayedRoutes.length > 0) {
-        for (const graphOption of graphOptions) {
-          const hasSameShape = displayedRoutes.some((r) => {
-            const rp = Array.isArray(r.points) ? r.points : [];
-            const gp = Array.isArray(graphOption.points) ? graphOption.points : [];
-            if (!rp.length || !gp.length) return false;
-            const sameLen = rp.length === gp.length;
-            const sameDist = Math.abs((Number(r.distanceMeters)||0) - (Number(graphOption.distanceMeters)||0)) < 15;
-            return sameLen && sameDist;
-          });
-          if (!hasSameShape) displayedRoutes = [...displayedRoutes, graphOption];
-        }
+        // Do not show calculated/graph routes when recorded routes exist.
         setRouteMsg(data.message || (data.offline ? 'Showing verified routes saved on this device (offline).' : ''));
       }
 
@@ -1623,7 +1614,7 @@ export default function PublicPage() {
                 <button key={r.routeId} type="button" className={`route-card${selected?.routeId === r.routeId ? ' selected' : ''}`} onClick={() => chooseRoute(r)}>
                   <div className="route-card-name" style={{ alignItems: 'flex-start' }}>
                     <span className={r.isGraphRoute ? 'chip amber' : 'chip green'}>{r.isGraphRoute ? 'Network' : 'Recorded'}</span>
-                    {r.reversed && <span className="chip amber">Reverse</span>}
+                    {/* reversed hidden: all routes are bidirectional */}
                     <span style={{ color, fontWeight: 700 }}>{r.routeName}</span>
                     <span className="chip" style={{ marginLeft: 'auto', borderColor: color, color }}>{label}</span>
                   </div>
@@ -1696,6 +1687,14 @@ export default function PublicPage() {
                 <div className="arrived-actions">
                   <button type="button" className="primary" onClick={() => { stopNav(); setSelected(null); setRoutes(null); setNotice(''); }}>Plan another route</button>
                   <button type="button" className="secondary" onClick={() => { setIssueOpen(true); setIssueForm((f) => ({ ...f, category: 'Other issue', description: `Route feedback (${selected?.routeName || 'route'}): ` })); }}>Rate / Report issue</button>
+                </div>
+              </div>
+            ) : navCollapsed ? (
+              <div className="nav-hero" style={{padding:10}}>
+                <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+                  <div style={{fontWeight:700, flex:1}}>{destSel?.label || destLoc?.name || 'Navigating'}</div>
+                  <div style={{fontSize:12, color:'#555'}}>{navInfo ? `${formatDistance(navInfo.remainingMeters)} left` : ''}</div>
+                  <button type="button" className="secondary" style={{width:'auto', minHeight:34, padding:'6px 10px'}} onClick={() => { setNavCollapsed(false); setSheet('half'); }}>Show panel</button>
                 </div>
               </div>
             ) : (
@@ -1774,7 +1773,7 @@ export default function PublicPage() {
                   <button type="button" className={followMe ? 'secondary' : ''} onClick={() => setFollowMe((f) => !f)}>{followMe ? 'Following' : 'Follow me'}</button>
                   <button type="button" onClick={() => { setFollowMe(true); setRecenterNonce((n) => n + 1); }}>Recenter</button>
                   <button type="button" onClick={() => setNavDetailsOpen((v) => !v)}>{navDetailsOpen ? 'Hide details' : 'Details'}</button>
-                  <button type="button" onClick={() => setSheet((s) => (s === 'peek' ? 'half' : 'peek'))}>{sheet === 'peek' ? 'Show panel' : 'Minimize panel'}</button>
+                  <button type="button" onClick={() => { setNavCollapsed((v) => !v); if (!navCollapsed) setSheet('peek'); else setSheet('half'); }}>{navCollapsed ? 'Show panel' : 'Minimize panel'}</button>
                 </div>
 
                 {speechSupported() && (
