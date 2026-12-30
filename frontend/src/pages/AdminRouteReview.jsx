@@ -18,7 +18,12 @@ export default function AdminRouteReview() {
 
   useEffect(() => {
     (async () => {
-      try { await me(); } catch { nav('/admin/login'); return; }
+      try {
+        await me();
+      } catch (e) {
+        if (e?.status === 401 || e?.status === 403) { nav('/admin/login'); return; }
+        setErr(e?.message || 'Could not verify admin session.');
+      }
       try {
         const locs = await adminLocations();
         setLocations(Array.isArray(locs) ? locs : []);
