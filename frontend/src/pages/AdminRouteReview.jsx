@@ -30,11 +30,13 @@ export default function AdminRouteReview() {
     })();
   }, [nav]);
 
-  async function loadPreview() {
-    if (!fromId || !toId || fromId === toId) { setErr('Select two different buildings.'); return; }
+  async function loadPreview(f = fromId, t = toId) {
+    const from = String(f || '');
+    const to = String(t || '');
+    if (!from || !to || from === to) { setErr('Select two different buildings.'); return; }
     setBusy(true); setErr(''); setMsg(''); setPreview(null); setSelectedGraph(0);
     try {
-      const data = await adminCalculatedPreview(fromId, toId);
+      const data = await adminCalculatedPreview(from, to);
       setPreview(data);
       if (!data?.graphRoutes?.length) setMsg('No calculated graph route found for this pair.');
     } catch (e) { setErr(e?.message || 'Could not load preview.'); }
@@ -94,7 +96,7 @@ export default function AdminRouteReview() {
           </select>
         </label>
         <div style={{ display:'flex', alignItems:'end' }}>
-          <button type="button" className="primary" onClick={loadPreview} disabled={busy}>{busy ? 'Loading...' : 'Preview'}</button>
+          <button type="button" className="primary" onClick={() => loadPreview()} disabled={busy}>{busy ? 'Loading...' : 'Preview'}</button>
         </div>
       </div>
 
@@ -142,7 +144,7 @@ export default function AdminRouteReview() {
                   <td style={{padding:8,borderTop:'1px solid #f0f0f0'}}>{p.fromName}</td>
                   <td style={{padding:8,borderTop:'1px solid #f0f0f0'}}>{p.toName}</td>
                   <td style={{padding:8,borderTop:'1px solid #f0f0f0'}}>{formatDistance(p.distanceMeters)}</td>
-                  <td style={{padding:8,borderTop:'1px solid #f0f0f0'}}><button type="button" onClick={() => { setFromId(String(p.fromId)); setToId(String(p.toId)); setTimeout(loadPreview, 0); }}>Preview</button></td>
+                  <td style={{padding:8,borderTop:'1px solid #f0f0f0'}}><button type="button" onClick={() => { const f=String(p.fromId); const t=String(p.toId); setFromId(f); setToId(t); loadPreview(f,t); }}>Preview</button></td>
                 </tr>
               ))}
               {!pairs.length && <tr><td colSpan={4} style={{padding:10,color:'#666'}}>No calculated-only pairs found (or load failed).</td></tr>}
