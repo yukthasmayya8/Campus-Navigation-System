@@ -955,7 +955,7 @@ export default function PublicPage() {
       const graphRoutes = Array.isArray(data.graphRoutes) ? data.graphRoutes : (data.graphRoute ? [data.graphRoute] : (data.items?.graphRoute ? [data.items.graphRoute] : []));
       const graphOptions = graphRoutes.filter(Boolean).map((gr, idx) => ({
         routeId: `graph-${gr.distance || 'net'}-${idx}`,
-        routeName: graphRoutes.length > 1 ? `Walking network path (option ${idx + 1})` : 'Walking network path (connected routes)',
+        routeName: graphRoutes.length > 1 ? `Connected route option ${idx + 1}` : 'Connected route',
         points: gr.geometry || [],
         segments: [gr.geometry || []],
         waypoints: gr.waypoints || [],
@@ -974,7 +974,19 @@ export default function PublicPage() {
         displayedRoutes = graphOptions;
         setRouteMsg(data.message || 'Showing path(s) via verified walking network.');
       } else if (displayedRoutes.length > 0) {
-        // Do not show calculated/graph routes when recorded routes exist.
+        // Add only distinct graph alternatives (e.g. other side/circular path). Skip duplicates.
+        for (const graphOption of graphOptions) {
+          const gp = Array.isArray(graphOption.points) ? graphOption.points : [];
+          const isDup = displayedRoutes.some((r) => {
+            const rp = Array.isArray(r.points) ? r.points : [];
+            if (!rp.length || !gp.length) return false;
+            const sameDist = Math.abs((Number(r.distanceMeters)||0) - (Number(graphOption.distanceMeters)||0)) < 15;
+            const sameEnds = Math.abs((rp[0]?.latitude||0)-(gp[0]?.latitude||0)) < 0.0002 && Math.abs((rp[0]?.longitude||0)-(gp[0]?.longitude||0)) < 0.0002 && Math.abs((rp[rp.length-1]?.latitude||0)-(gp[gp.length-1]?.latitude||0)) < 0.0002 && Math.abs((rp[rp.length-1]?.longitude||0)-(gp[gp.length-1]?.longitude||0)) < 0.0002;
+            const sameShape = rp.length === gp.length && sameEnds && sameDist;
+            return sameShape;
+          });
+          if (!isDup) displayedRoutes = [...displayedRoutes, graphOption];
+        }
         setRouteMsg(data.message || (data.offline ? 'Showing verified routes saved on this device (offline).' : ''));
       }
 
@@ -1613,7 +1625,7 @@ export default function PublicPage() {
                 return (
                 <button key={r.routeId} type="button" className={`route-card${selected?.routeId === r.routeId ? ' selected' : ''}`} onClick={() => chooseRoute(r)}>
                   <div className="route-card-name" style={{ alignItems: 'flex-start' }}>
-                    <span className={r.isGraphRoute ? 'chip amber' : 'chip green'}>{r.isGraphRoute ? 'Network' : 'Recorded'}</span>
+                    <span className={r.isGraphRoute ? 'chip amber' : 'chip green'}>{r.isGraphRoute ? 'Connected' : 'Recorded'}</span>
                     {/* reversed hidden: all routes are bidirectional */}
                     <span style={{ color, fontWeight: 700 }}>{r.routeName}</span>
                     <span className="chip" style={{ marginLeft: 'auto', borderColor: color, color }}>{label}</span>
@@ -2065,6 +2077,7 @@ export default function PublicPage() {
     </div>
   );
 }
+
 
 
 
